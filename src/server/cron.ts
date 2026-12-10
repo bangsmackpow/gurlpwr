@@ -10,6 +10,7 @@ import {
 	getTournamentResults,
 	searchTournaments,
 } from "#/lib/opentw/service";
+import { teamsMatch } from "#/lib/opentw/text";
 import type { EventTypeAlias, Participant } from "#/lib/opentw/types";
 import { opponentLabel, summarizeWrestler } from "#/lib/summary";
 import type { FavoriteRow } from "./db";
@@ -71,7 +72,7 @@ function participantMatchesPerson(
 	const targetName = normalizeName(name);
 	if (participantName !== targetName) return false;
 	if (team && participant.team) {
-		return normalizeName(participant.team) === normalizeName(team);
+		return teamsMatch(participant.team, team);
 	}
 	return true;
 }

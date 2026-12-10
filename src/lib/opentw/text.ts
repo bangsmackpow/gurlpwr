@@ -39,6 +39,16 @@ export function stripScripts(html: string): string {
 		.replace(/javascript:/gi, "");
 }
 
+export function teamsMatch(
+	a: string | null | undefined,
+	b: string | null | undefined,
+): boolean {
+	const left = normalizePerson(a ?? "");
+	const right = normalizePerson(b ?? "");
+	if (!left || !right) return true;
+	return left === right || left.includes(right) || right.includes(left);
+}
+
 export function normalizePerson(value: string): string {
 	return value
 		.toLowerCase()
