@@ -1,0 +1,77 @@
+import { ensureHouseholdKey } from "./app-store";
+
+export class ApiClientError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.name = "ApiClientError";
+		this.status = status;
+	}
+}
+
+interface Envelope<T> {
+	ok: boolean;
+	data: T;
+	error?: string;
+}
+
+function buildUrl(
+	path: string,
+	params?: Record<string, string | number | undefined | null>,
+): string {
+	const url = new URL(path, window.location.origin);
+	if (params) {
+		for (const [key, value] of Object.entries(params)) {
+			if (value !== undefined && value !== null && value !== "") {
+				url.searchParams.set(key, String(value));
+			}
+		}
+	}
+	return `${url.pathname}${url.search}`;
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+	const response = await fetch(path, {
+		...init,
+		headers: {
+			accept: "application/json",
+			"x-household-key": ensureHouseholdKey(),
+			...(init.headers ?? {}),
+		},
+	});
+
+	let body: Envelope<T>;
+	try {
+		body = (await response.json()) as Envelope<T>;
+	} catch {
+		throw new ApiClientError(
+			`The server returned ${response.status} without JSON`,
+			response.status,
+		);
+	}
+
+	if (!response.ok || !body.ok) {
+		throw new ApiClientError(
+			body.error ?? `Request failed with ${response.status}`,
+			response.status,
+		);
+	}
+
+	return body.data;
+}
+
+export function apiGet<T>(
+	path: string,
+	params?: Record<string, string | number | undefined | null>,
+): Promise<T> {
+	return request<T>(buildUrl(path, params), { method: "GET" });
+}
+
+export function apiPost<T>(path: string, body?: unknown): Promise<T> {
+	return request<T>(path, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+}

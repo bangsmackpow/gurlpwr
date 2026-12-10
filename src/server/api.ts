@@ -1,0 +1,272 @@
+import { env } from "cloudflare:workers";
+import { ApiError, errorMessage } from "#/lib/opentw/errors";
+import {
+	assertEventType,
+	getTournament,
+	getTournamentBracket,
+	getTournamentBrackets,
+	getTournamentClasses,
+	getTournamentMatches,
+	getTournamentParticipants,
+	getTournamentResults,
+	getTournamentRoundOptions,
+	getTournamentRoundResults,
+	getTournamentScores,
+	getTournamentTeams,
+	getTournamentWeights,
+	parseTournamentId,
+	searchTournaments,
+} from "#/lib/opentw/service";
+import { scanHousehold } from "./cron";
+import {
+	deletePushSubscription,
+	hashHouseholdKey,
+	loadHousehold,
+	savePushSubscription,
+	syncHousehold,
+} from "./db";
+
+const JSON_HEADERS = {
+	"content-type": "application/json; charset=utf-8",
+	"access-control-allow-origin": "*",
+	"access-control-allow-headers": "content-type, x-household-key",
+	"access-control-allow-methods": "GET, POST, OPTIONS",
+};
+
+function json(data: unknown, status = 200): Response {
+	return new Response(JSON.stringify(data), {
+		status,
+		headers: JSON_HEADERS,
+	});
+}
+
+function envelope(data: unknown, status = 200): Response {
+	return json({ ok: true, data }, status);
+}
+
+function failure(error: unknown): Response {
+	const status = error instanceof ApiError ? error.status : 502;
+	return json(
+		{
+			ok: false,
+			data: null,
+			error:
+				status >= 500
+					? `Could not read the upstream response (${errorMessage(error)})`
+					: errorMessage(error),
+		},
+		status,
+	);
+}
+
+async function householdKey(request: Request): Promise<string> {
+	const key = request.headers.get("x-household-key")?.trim();
+	if (!key || key.length < 16) {
+		throw new ApiError("Missing x-household-key header", 400);
+	}
+	return hashHouseholdKey(key);
+}
+
+function queryValue(url: URL, key: string): string | undefined {
+	const value = url.searchParams.get(key);
+	return value === null || value === "" ? undefined : value;
+}
+
+export async function handleApi(
+	request: Request,
+	splat: string,
+): Promise<Response> {
+	if (request.method === "OPTIONS") {
+		return new Response(null, { status: 204, headers: JSON_HEADERS });
+	}
+
+	const url = new URL(request.url);
+	const segments = splat.split("/").filter(Boolean);
+
+	try {
+		if (segments.length === 0) {
+			return envelope({ name: "gurlpwr", version: "0.1.0" });
+		}
+
+		if (segments[0] === "health") {
+			return envelope({ status: "ok", time: new Date().toISOString() });
+		}
+
+		if (segments[0] === "config") {
+			return envelope({ vapidPublicKey: env.VAPID_PUBLIC_KEY });
+		}
+
+		if (segments[0] === "household") {
+			const keyHash = await householdKey(request);
+			if (request.method === "GET") {
+				return envelope(await loadHousehold(keyHash));
+			}
+			if (request.method === "POST") {
+				const body = (await request.json()) as {
+					favorites?: {
+						followKey: string;
+						personKey: string;
+						name: string;
+						team: string | null;
+						tournamentType: string;
+						tournamentId: string;
+						tournamentName: string | null;
+						eventStartDate: string | null;
+						wrestlerId: string | null;
+						weightClass: string | null;
+						division: string | null;
+						createdAt: string;
+					}[];
+					watchTeams?: {
+						name: string;
+						state: string | null;
+						createdAt: string;
+					}[];
+				};
+				await syncHousehold(keyHash, {
+					favorites: body.favorites ?? [],
+					watchTeams: body.watchTeams ?? [],
+				});
+				return envelope({ syncedAt: new Date().toISOString() });
+			}
+			return json({ ok: false, data: null, error: "Method not allowed" }, 405);
+		}
+
+		if (segments[0] === "scan" && request.method === "POST") {
+			const keyHash = await householdKey(request);
+			await scanHousehold(keyHash, true);
+			return envelope({ scannedAt: new Date().toISOString() });
+		}
+
+		if (segments[0] === "push") {
+			const keyHash = await householdKey(request);
+			if (segments[1] === "subscribe" && request.method === "POST") {
+				const body = (await request.json()) as {
+					subscription?: {
+						endpoint?: string;
+						keys?: { p256dh?: string; auth?: string };
+					};
+				};
+				const subscription = body.subscription;
+				if (
+					!subscription?.endpoint ||
+					!subscription.keys?.p256dh ||
+					!subscription.keys.auth
+				) {
+					throw new ApiError("Invalid push subscription", 400);
+				}
+				await savePushSubscription(
+					keyHash,
+					{
+						endpoint: subscription.endpoint,
+						p256dh: subscription.keys.p256dh,
+						auth: subscription.keys.auth,
+					},
+					request.headers.get("user-agent"),
+				);
+				return envelope({ subscribed: true });
+			}
+			if (segments[1] === "unsubscribe" && request.method === "POST") {
+				const body = (await request.json()) as { endpoint?: string };
+				if (!body.endpoint) throw new ApiError("Missing endpoint", 400);
+				await deletePushSubscription(keyHash, body.endpoint);
+				return envelope({ subscribed: false });
+			}
+			return json({ ok: false, data: null, error: "Not found" }, 404);
+		}
+
+		if (segments[0] === "tournaments") {
+			if (segments.length === 1) {
+				return envelope(
+					await searchTournaments({
+						query: queryValue(url, "query") ?? queryValue(url, "q"),
+						team: queryValue(url, "team"),
+						state: queryValue(url, "state"),
+						startDate: queryValue(url, "start"),
+						endDate: queryValue(url, "end"),
+						firstName: queryValue(url, "firstName"),
+						lastName: queryValue(url, "lastName"),
+						city: queryValue(url, "city"),
+					}),
+				);
+			}
+
+			const type = assertEventType(segments[1]);
+			const tournamentId = parseTournamentId(segments[2] ?? "");
+			const resource = segments[3];
+
+			if (!resource) {
+				return envelope(await getTournament(type, tournamentId));
+			}
+
+			switch (resource) {
+				case "matches":
+					return envelope(await getTournamentMatches(type, tournamentId));
+				case "teams":
+					return envelope(await getTournamentTeams(type, tournamentId));
+				case "wrestlers": {
+					const team = queryValue(url, "team");
+					const weight = queryValue(url, "weight");
+					const participants = await getTournamentParticipants(
+						type,
+						tournamentId,
+					);
+					return envelope(
+						participants.filter(
+							(participant) =>
+								(!team || String(participant.team_id) === team) &&
+								(!weight || String(participant.weight_class_id) === weight),
+						),
+					);
+				}
+				case "weights":
+					return envelope(await getTournamentWeights(type, tournamentId));
+				case "classes":
+					return envelope(await getTournamentClasses(type, tournamentId));
+				case "results":
+					return envelope(await getTournamentResults(type, tournamentId));
+				case "team-scores":
+					return envelope(await getTournamentScores(type, tournamentId));
+				case "rounds": {
+					if (segments[4] === "results") {
+						return envelope(
+							await getTournamentRoundResults(
+								type,
+								tournamentId,
+								queryValue(url, "round"),
+								queryValue(url, "weight"),
+							),
+						);
+					}
+					return envelope(await getTournamentRoundOptions(type, tournamentId));
+				}
+				case "brackets": {
+					if (segments[4]) {
+						const pages = queryValue(url, "pages")
+							?.split(",")
+							.map((value) => Number.parseInt(value, 10))
+							.filter((value) => !Number.isNaN(value));
+						return envelope(
+							await getTournamentBracket(
+								type,
+								tournamentId,
+								segments[4],
+								pages,
+							),
+						);
+					}
+					return envelope(await getTournamentBrackets(type, tournamentId));
+				}
+				default:
+					return json(
+						{ ok: false, data: null, error: `Unknown resource '${resource}'` },
+						404,
+					);
+			}
+		}
+
+		return json({ ok: false, data: null, error: "Not found" }, 404);
+	} catch (error) {
+		return failure(error);
+	}
+}

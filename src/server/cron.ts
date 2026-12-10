@@ -1,0 +1,379 @@
+import type { EventBundle } from "#/hooks/use-event-data";
+import { matchResultLabel } from "#/lib/format";
+import { addDaysIso } from "#/lib/opentw/dates";
+import {
+	getTournament,
+	getTournamentBracket,
+	getTournamentBrackets,
+	getTournamentMatches,
+	getTournamentParticipants,
+	getTournamentResults,
+	searchTournaments,
+} from "#/lib/opentw/service";
+import type { EventTypeAlias, Participant } from "#/lib/opentw/types";
+import { opponentLabel, summarizeWrestler } from "#/lib/summary";
+import type { FavoriteRow } from "./db";
+import {
+	listDiscoveredEvents,
+	listHouseholds,
+	loadHousehold,
+	loadWrestlerState,
+	markNotification,
+	saveWrestlerState,
+	upsertDiscoveredEvent,
+} from "./db";
+import { sendPushToHousehold } from "./push";
+
+interface EventRef {
+	type: EventTypeAlias;
+	id: number;
+	name: string;
+	startDate: string | null;
+	endDate: string | null;
+}
+
+function eventKey(type: string, id: number | string): string {
+	return `${type}:${id}`;
+}
+
+function isInWindow(start: string | null, end: string | null): boolean {
+	const from = addDaysIso(-3);
+	const to = addDaysIso(21);
+	const startDate = start ?? end;
+	const endDate = end ?? start;
+	if (!startDate || !endDate) return false;
+	return endDate >= from && startDate <= to;
+}
+
+function participantMatchesFavorite(
+	participant: Participant,
+	favorite: FavoriteRow,
+): boolean {
+	if (
+		favorite.wrestlerId &&
+		participant.id !== null &&
+		String(participant.id) === favorite.wrestlerId
+	) {
+		return true;
+	}
+
+	const normalize = (value: string | null | undefined) =>
+		(value ?? "")
+			.toLowerCase()
+			.normalize("NFKD")
+			.replace(/[^a-z0-9]+/g, " ")
+			.trim();
+
+	const participantName = normalize(participant.name);
+	const favoriteName = normalize(favorite.name);
+	if (participantName !== favoriteName) return false;
+	if (favorite.team && participant.team) {
+		return normalize(participant.team) === normalize(favorite.team);
+	}
+	return true;
+}
+
+async function buildBundle(event: EventRef): Promise<EventBundle | null> {
+	try {
+		const info = await getTournament(event.type, event.id);
+		const [results, brackets, matches] = await Promise.all([
+			getTournamentResults(event.type, event.id).catch(() => []),
+			getTournamentBrackets(event.type, event.id).catch(() => ({
+				divisions: [],
+				weights: [],
+				templates: [],
+				bracket_types: [],
+			})),
+			getTournamentMatches(event.type, event.id).catch(() => []),
+		]);
+		return { info, results, brackets, matches };
+	} catch (error) {
+		console.error(
+			"cron: could not build event bundle",
+			eventKey(event.type, event.id),
+			error,
+		);
+		return null;
+	}
+}
+
+function nextLabel(
+	opponent: string | null,
+	round: string | null,
+	mat: number | null,
+	bout: number | null,
+): string | null {
+	const parts = [
+		opponent ?? "Opponent TBD",
+		round,
+		mat ? `Mat ${mat}` : null,
+		bout ? `Bout ${bout}` : null,
+	];
+	return parts.filter(Boolean).join(" · ") || null;
+}
+
+export async function scanHousehold(
+	keyHash: string,
+	discovery: boolean,
+): Promise<void> {
+	const household = await loadHousehold(keyHash);
+	if (household.favorites.length === 0) return;
+
+	const events = new Map<string, EventRef>();
+	for (const favorite of household.favorites) {
+		const id = Number(favorite.tournamentId);
+		if (!Number.isFinite(id)) continue;
+		if (!isInWindow(favorite.eventStartDate, favorite.eventStartDate)) continue;
+		events.set(eventKey(favorite.tournamentType, id), {
+			type: favorite.tournamentType as EventTypeAlias,
+			id,
+			name: favorite.tournamentName ?? "",
+			startDate: favorite.eventStartDate,
+			endDate: favorite.eventStartDate,
+		});
+	}
+
+	if (discovery) {
+		for (const team of household.watchTeams) {
+			try {
+				const found = await searchTournaments({
+					team: team.name,
+					state: team.state ?? undefined,
+					startDate: addDaysIso(-3),
+					endDate: addDaysIso(21),
+				});
+				for (const event of found) {
+					if (!isInWindow(event.start_date, event.end_date)) continue;
+					const key = eventKey(event.event_type, event.id);
+					if (events.has(key)) continue;
+
+					let participants: Participant[] = [];
+					try {
+						participants = await getTournamentParticipants(
+							event.event_type as EventTypeAlias,
+							event.id,
+						);
+					} catch {
+						continue;
+					}
+					const matched = household.favorites.some((favorite) =>
+						participants.some((participant) =>
+							participantMatchesFavorite(participant, favorite),
+						),
+					);
+					if (!matched) continue;
+
+					events.set(key, {
+						type: event.event_type as EventTypeAlias,
+						id: event.id,
+						name: event.name,
+						startDate: event.start_date,
+						endDate: event.end_date,
+					});
+					await upsertDiscoveredEvent(keyHash, {
+						eventKey: key,
+						tournamentType: event.event_type,
+						tournamentId: String(event.id),
+						name: event.name,
+						startDate: event.start_date,
+						endDate: event.end_date,
+						venueCity: event.venue_city,
+						venueState: event.venue_state,
+						source: event.source,
+					});
+				}
+			} catch (error) {
+				console.error("cron: watch team search failed", team.name, error);
+			}
+		}
+
+		const discovered = await listDiscoveredEvents(keyHash);
+		for (const event of discovered) {
+			if (!isInWindow(event.startDate, event.endDate)) continue;
+			const id = Number(event.tournamentId);
+			if (!Number.isFinite(id)) continue;
+			const key = event.eventKey;
+			if (events.has(key)) continue;
+			events.set(key, {
+				type: event.tournamentType as EventTypeAlias,
+				id,
+				name: event.name,
+				startDate: event.startDate,
+				endDate: event.endDate,
+			});
+		}
+	}
+
+	for (const event of events.values()) {
+		const directFavorites = household.favorites.filter(
+			(favorite) =>
+				favorite.tournamentType === event.type &&
+				Number(favorite.tournamentId) === event.id,
+		);
+		const favoriteSet =
+			directFavorites.length > 0 ? directFavorites : household.favorites;
+		if (favoriteSet.length === 0) continue;
+
+		const bundle = await buildBundle(event);
+		if (!bundle) continue;
+		if (!bundle.info.name && event.name) bundle.info.name = event.name;
+
+		let participants: Participant[] = [];
+		try {
+			participants = await getTournamentParticipants(event.type, event.id);
+		} catch {
+			participants = [];
+		}
+
+		for (const favorite of favoriteSet) {
+			const participant =
+				participants.find((entry) =>
+					participantMatchesFavorite(entry, favorite),
+				) ?? null;
+
+			if (directFavorites.length === 0 && !participant) continue;
+			const weightClass = participant?.weight_class ?? favorite.weightClass;
+
+			let bracketSheet = null;
+			if (weightClass && bundle.brackets.weights.length > 0) {
+				const weight = bundle.brackets.weights.find(
+					(entry) =>
+						entry.weight_name === weightClass ||
+						String(entry.weight_id) === weightClass,
+				);
+				if (weight) {
+					try {
+						const bracket = await getTournamentBracket(
+							event.type,
+							event.id,
+							String(weight.weight_id),
+						);
+						if (bracket.source === "flowrestling") {
+							bracketSheet = bracket.bracket;
+						}
+					} catch {
+						bracketSheet = null;
+					}
+				}
+			}
+
+			const summary = summarizeWrestler(
+				{
+					personKey: favorite.personKey,
+					name: favorite.name,
+					team: favorite.team,
+					tournamentType: event.type,
+					tournamentId: event.id,
+					tournamentName: event.name,
+					eventStartDate: event.startDate,
+					wrestlerId: favorite.wrestlerId,
+					weightClass,
+					division: favorite.division,
+					createdAt: favorite.createdAt,
+				},
+				bundle,
+				bracketSheet,
+				participant,
+			);
+
+			const next =
+				summary.next &&
+				nextLabel(
+					summary.next.opponent,
+					summary.next.round,
+					summary.next.mat,
+					summary.next.bout,
+				);
+			const lastResult = summary.last
+				? `${summary.last.outcome} vs ${opponentLabel(summary.last)} (${matchResultLabel(summary.last.match)})`
+				: null;
+
+			const previous = await loadWrestlerState(
+				keyHash,
+				favorite.personKey,
+				eventKey(event.type, event.id),
+			);
+
+			if (previous) {
+				let message: { kind: string; title: string; body: string } | null =
+					null;
+
+				if (
+					summary.next?.status === "on_deck" &&
+					previous.nextStatus !== "on_deck"
+				) {
+					message = {
+						kind: "on-deck",
+						title: `${favorite.name} is on deck`,
+						body: [event.name, next].filter(Boolean).join(" · "),
+					};
+				} else if (
+					summary.next?.status === "in_progress" &&
+					previous.nextStatus !== "in_progress"
+				) {
+					message = {
+						kind: "wrestling",
+						title: `${favorite.name} is wrestling`,
+						body: [event.name, next].filter(Boolean).join(" · "),
+					};
+				} else if (next && next !== previous.nextLabel) {
+					message = {
+						kind: "next",
+						title: `${favorite.name}: ${next}`,
+						body: event.name,
+					};
+				} else if (lastResult && lastResult !== previous.lastResult) {
+					message = {
+						kind: "result",
+						title: `${favorite.name}: ${lastResult}`,
+						body: event.name,
+					};
+				} else if (!previous.nextLabel && next) {
+					message = {
+						kind: "bracket",
+						title: `${favorite.name}'s bracket is out`,
+						body: [event.name, next].filter(Boolean).join(" · "),
+					};
+				}
+
+				if (message) {
+					const notificationKey = `${eventKey(event.type, event.id)}:${favorite.personKey}:${message.kind}:${next ?? ""}:${lastResult ?? ""}`;
+					const isNew = await markNotification(keyHash, notificationKey);
+					if (isNew) {
+						await sendPushToHousehold(keyHash, {
+							title: message.title,
+							body: message.body,
+							tag: notificationKey,
+							url: `/tournaments/${event.type}/${event.id}`,
+						});
+					}
+				}
+			}
+
+			await saveWrestlerState(
+				keyHash,
+				favorite.personKey,
+				eventKey(event.type, event.id),
+				{
+					nextLabel: next,
+					nextStatus: summary.next?.status ?? null,
+					lastResult,
+				},
+			);
+		}
+	}
+}
+
+export async function runScheduled(event: ScheduledController): Promise<void> {
+	const discovery = event.cron === "0 */6 * * *";
+	console.log("gurlpwr cron start", event.cron, discovery);
+	const households = await listHouseholds();
+	console.log("gurlpwr cron households", households.length);
+	for (const keyHash of households) {
+		try {
+			await scanHousehold(keyHash, discovery);
+		} catch (error) {
+			console.error("cron: household scan failed", error);
+		}
+	}
+}

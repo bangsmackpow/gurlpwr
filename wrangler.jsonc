@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gurlpwr",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "main": "src/server.ts",
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "gurlpwr",
+      "database_id": "d630999d-a6ae-464c-9766-452d53b2d7a2",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/10 * * * *",
+      "0 */6 * * *"
+    ]
+  },
+  "vars": {
+    "VAPID_SUBJECT": "mailto:curtislamasters@gmail.com",
+    "VAPID_PUBLIC_KEY": "BLWw89kvzN1iiUd33hRmTBfdDprB5zkLzOTXlY3l9DyyUoXzg0zt8z9DHqrjdERtY8wYONfhPsWdavVUANRu2SM"
+  },
+  "workers_dev": true,
+  "preview_urls": true
+}
