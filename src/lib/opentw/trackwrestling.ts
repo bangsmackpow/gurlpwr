@@ -169,14 +169,20 @@ function parseTournamentRows(html: string): Tournament[] {
 	return tournaments;
 }
 
+function twDate(value: string | undefined): string {
+	if (!value) return "";
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	return match ? `${match[2]}/${match[3]}/${match[1]}` : value;
+}
+
 export async function searchTournaments(
 	options: SearchOptions = {},
 ): Promise<Tournament[]> {
 	const html = await fetchTrackWrestling("Login.jsp", {
 		tName: options.query ?? "",
 		state: options.state ?? "",
-		sDate: options.startDate ?? "",
-		eDate: options.endDate ?? "",
+		sDate: twDate(options.startDate),
+		eDate: twDate(options.endDate),
 		lastName: options.lastName ?? "",
 		firstName: options.firstName ?? "",
 		teamName: options.team ?? "",
