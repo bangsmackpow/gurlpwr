@@ -825,8 +825,39 @@ export async function getRoundResults(
 	return output;
 }
 
-function wrestlerFromSide(side: CompactSide | null | undefined): Wrestler {
-	if (!side) {
+interface FloAreaParticipant {
+	id?: string;
+	firstName?: string;
+	lastName?: string;
+	ofpId?: string;
+	team?: { id?: string; name?: string; abbreviation?: string };
+	eventTeam?: { id?: string; name?: string; abbreviation?: string };
+}
+
+interface FloAreaBout {
+	ofpId?: string;
+	order?: number;
+	activityStatus?: string;
+	detail?: {
+		detailType?: string;
+		roundName?: string;
+		weightClassName?: string;
+		boutNumber?: string;
+		topEventParticipant?: FloAreaParticipant | null;
+		bottomEventParticipant?: FloAreaParticipant | null;
+	};
+}
+
+interface FloArea {
+	areaId?: string;
+	matName?: string;
+	bouts?: FloAreaBout[];
+}
+
+function wrestlerFromParticipant(
+	participant: FloAreaParticipant | null | undefined,
+): Wrestler {
+	if (!participant) {
 		return {
 			id: "",
 			first_name: "TBD",
@@ -837,29 +868,27 @@ function wrestlerFromSide(side: CompactSide | null | undefined): Wrestler {
 			year: null,
 		};
 	}
-	const name = side.name ?? side.displayName ?? "";
-	const parts = name.split(/\s+/);
-	const first = parts.slice(0, -1).join(" ");
-	const last = parts.at(-1) ?? "";
+	const first = participant.firstName ?? "";
+	const last = participant.lastName ?? "";
+	const team = participant.eventTeam ?? participant.team ?? {};
 	return {
-		id: side.id ?? "",
+		id: participant.ofpId ?? participant.id ?? "",
 		first_name: first,
 		last_name: last,
-		name,
+		name: `${first} ${last}`.trim(),
 		team: {
-			id: "",
-			name: side.team ?? "",
-			shortName: side.displayTeamName ?? "",
+			id: team.id ?? "",
+			name: team.name ?? "",
+			shortName: team.abbreviation ?? "",
 		},
 		record: null,
-		year: side.grade ?? null,
+		year: null,
 	};
 }
 
 const MAT_STATUS: Record<string, MatchStatus> = {
 	live: "in_progress",
 	"on-deck": "on_deck",
-	"on deck": "on_deck",
 	assigned: "in_hole",
 	queued: "in_hole",
 };
@@ -869,36 +898,28 @@ export async function getMatAssignments(
 ): Promise<MatAssignment[]> {
 	const key = `flo:matches:${eventId}`;
 	return cached(key, 5, async () => {
-		const { weights } = await getBracketIndex(eventId);
-		const brackets = await Promise.all(
-			weights.map((weight) =>
-				getCompactBracket(eventId, String(weight.weight_id)),
-			),
+		const reply = await fetchFloJson<{ mats?: FloArea[] }>(
+			`event-hub/${eventId}/mat-center/areas`,
 		);
-
 		const matches: MatAssignment[] = [];
-		for (let index = 0; index < weights.length; index += 1) {
-			const weight = weights[index];
-			const compact = brackets[index];
-			for (const bout of compact.bouts ?? []) {
-				if (!bout.matName && !bout.state) continue;
-				const state = String(bout.state ?? "").toLowerCase();
-				const status = MAT_STATUS[state];
-				if (!status) continue;
-				const matText = String(bout.matName ?? "");
-				const matMatch = /\d+/.exec(matText);
-				const boutNumber = String(bout.matchNumber ?? "");
+		for (const mat of reply.mats ?? []) {
+			const matNumber = /\d+/.exec(mat.matName ?? "");
+			for (const bout of mat.bouts ?? []) {
+				const status = MAT_STATUS[bout.activityStatus ?? ""];
+				const detail = bout.detail ?? {};
+				if (!status || detail.detailType !== "wrestling-bout") continue;
+				const boutNumber = String(detail.boutNumber ?? "");
 				matches.push({
-					mat: matMatch ? Number(matMatch[0]) : 0,
+					mat: matNumber ? Number(matNumber[0]) : 0,
 					bout: /^\d+$/.test(boutNumber) ? Number(boutNumber) : 0,
 					status,
-					weight_class: weight.weight_name,
-					round: bout.roundName ?? "",
-					wrestler1: wrestlerFromSide(bout.top),
-					wrestler2: wrestlerFromSide(bout.bottom),
+					weight_class: detail.weightClassName ?? "",
+					round: detail.roundName ?? "",
+					wrestler1: wrestlerFromParticipant(detail.topEventParticipant),
+					wrestler2: wrestlerFromParticipant(detail.bottomEventParticipant),
 				});
 			}
 		}
-		return matches;
+		return matches.sort((a, b) => a.mat - b.mat || a.bout - b.bout);
 	});
 }

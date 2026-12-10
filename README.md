@@ -119,6 +119,7 @@ All API responses use `{ "ok": boolean, "data": ..., "error": "..." }`.
 | `GET/POST /api/household` | Load/sync household state |
 | `POST /api/push/subscribe` | Store a push subscription |
 | `POST /api/push/unsubscribe` | Remove a push subscription |
+| `GET /api/discovered` | Events found for the household's watch teams |
 | `POST /api/scan` | Run a scan for the current household |
 
 `tournament_type` is one of `predefined`, `open`, `team`, `freestyle`, or `season`.
@@ -127,7 +128,7 @@ The household endpoints require an `x-household-key` header. The key is generate
 
 ## How the data readers work
 
-- **FloWrestling tournaments** are read from the public event pages (`/events/:id/...`). Entries, info, and teams come from the server-rendered page; brackets and results come from the event-hub proxy endpoints (`brackets-compact`, `results/placers`). The numeric TrackWrestling redirect id is resolved to the Flo event page.
+- **FloWrestling tournaments** are read from the public event pages (`/events/:id/...`). Entries, info, and teams come from the server-rendered page; brackets and results come from the event-hub proxy endpoints (`brackets-compact`, `results/placers`), and live mat assignments come from `mat-center/areas`. The numeric TrackWrestling redirect id is resolved to the Flo event page.
 - **TrackWrestling tournaments** use a viewer session cookie and the same HTML pages as the original Python API. JSON shapes are kept compatible with `opentw-api`.
 - Responses are cached in memory and with the Cloudflare Cache API. Upstream requests are spaced out (500 ms for TrackWrestling, 150 ms for FloWrestling).
 - Bracket pages and results are fetched lazily; a large completed event can take a few seconds on the first load, then stays cached.
