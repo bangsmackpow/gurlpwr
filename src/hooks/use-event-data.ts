@@ -22,20 +22,20 @@ function liveInterval(tournament: Tournament | undefined): number | false {
 }
 
 export interface DiscoveredEvent {
-  eventKey: string
-  tournamentType: EventTypeAlias
-  tournamentId: string
-  name: string
-  startDate: string | null
-  endDate: string | null
+	eventKey: string;
+	tournamentType: EventTypeAlias;
+	tournamentId: string;
+	name: string;
+	startDate: string | null;
+	endDate: string | null;
 }
 
 export function useDiscoveredEvents() {
-  return useQuery({
-    queryKey: ['discovered-events'],
-    queryFn: () => apiGet<DiscoveredEvent[]>('/api/discovered'),
-    staleTime: FIVE_MINUTES,
-  })
+	return useQuery({
+		queryKey: ["discovered-events"],
+		queryFn: () => apiGet<DiscoveredEvent[]>("/api/discovered"),
+		staleTime: FIVE_MINUTES,
+	});
 }
 
 export function useTournament(type: EventTypeAlias, id: number) {
