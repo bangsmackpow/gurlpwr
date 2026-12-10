@@ -119,13 +119,17 @@ export async function syncHousehold(
 	for (const wrestler of payload.watchWrestlers) {
 		statements.push(
 			env.DB.prepare(
-				`INSERT INTO watch_wrestlers (key_hash, person_key, name, team, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+				`INSERT INTO watch_wrestlers (
+						key_hash, person_key, name, team, gender, level, weight, created_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			).bind(
 				keyHash,
 				wrestler.personKey,
 				wrestler.name,
 				wrestler.team,
+				wrestler.gender,
+				wrestler.level,
+				wrestler.weight,
 				wrestler.createdAt,
 			),
 		);
