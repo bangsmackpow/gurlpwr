@@ -109,7 +109,7 @@ export function useMatches(
 		queryFn: () =>
 			apiGet<MatAssignment[]>(`/api/tournaments/${type}/${id}/matches`),
 		staleTime: 10_000,
-		refetchInterval: liveInterval(tournament) || 60_000,
+		refetchInterval: liveInterval(tournament),
 		retry: false,
 	});
 }
