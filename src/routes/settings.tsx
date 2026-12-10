@@ -19,8 +19,10 @@ import { Label } from "#/components/ui/label";
 import { apiPost } from "#/lib/api-client";
 import {
 	addWatchTeam,
+	addWatchWrestler,
 	clearLocalData,
 	removeWatchTeam,
+	removeWatchWrestler,
 	useAppState,
 } from "#/lib/app-store";
 import {
@@ -46,6 +48,8 @@ function SettingsPage() {
 	);
 	const [teamName, setTeamName] = useState("");
 	const [teamState, setTeamState] = useState("");
+	const [wrestlerName, setWrestlerName] = useState("");
+	const [wrestlerTeam, setWrestlerTeam] = useState("");
 	const [pushBusy, setPushBusy] = useState(false);
 	const [pushError, setPushError] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
@@ -259,6 +263,90 @@ function SettingsPage() {
 						{scanResult ? (
 							<p className="mt-2 text-xs text-muted-foreground">{scanResult}</p>
 						) : null}
+					</Card>
+				</section>
+
+				<section>
+					<SectionHeading
+						title="Watch wrestlers"
+						meta={`${state.watchWrestlers.length} saved`}
+					/>
+					<Card className="border-border/80 bg-card/60 p-4">
+						<p className="text-sm text-muted-foreground">
+							Track a wrestler by name before their event entry list is
+							released. The scanner looks for them in every watch-team event.
+						</p>
+						<form
+							className="mt-3 grid grid-cols-[1fr_1fr_auto] gap-2"
+							onSubmit={(event) => {
+								event.preventDefault();
+								addWatchWrestler(wrestlerName, wrestlerTeam || null);
+								setWrestlerName("");
+								setWrestlerTeam("");
+							}}
+						>
+							<div>
+								<Label htmlFor="watch-wrestler" className="sr-only">
+									Wrestler
+								</Label>
+								<Input
+									id="watch-wrestler"
+									value={wrestlerName}
+									onChange={(event) => setWrestlerName(event.target.value)}
+									placeholder="Wrestler name"
+								/>
+							</div>
+							<div>
+								<Label htmlFor="watch-wrestler-team" className="sr-only">
+									Team
+								</Label>
+								<Input
+									id="watch-wrestler-team"
+									value={wrestlerTeam}
+									onChange={(event) => setWrestlerTeam(event.target.value)}
+									placeholder="Team"
+								/>
+							</div>
+							<Button
+								type="submit"
+								className="font-bold uppercase tracking-wider"
+							>
+								Add
+							</Button>
+						</form>
+						<div className="mt-3 space-y-2">
+							{state.watchWrestlers.length === 0 ? (
+								<p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">
+									No watch wrestlers yet.
+								</p>
+							) : (
+								state.watchWrestlers.map((wrestler) => (
+									<div
+										key={wrestler.personKey}
+										className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/40 p-3"
+									>
+										<div className="min-w-0">
+											<p className="truncate text-sm font-semibold">
+												{wrestler.name}
+											</p>
+											<p className="truncate text-xs text-muted-foreground">
+												{wrestler.team ?? "Team TBA"}
+											</p>
+										</div>
+										<Button
+											type="button"
+											size="sm"
+											variant="ghost"
+											className="h-8 px-2 text-muted-foreground hover:text-destructive"
+											onClick={() => removeWatchWrestler(wrestler.personKey)}
+											aria-label={`Remove ${wrestler.name}`}
+										>
+											<Trash2 className="size-3.5" />
+										</Button>
+									</div>
+								))
+							)}
+						</div>
 					</Card>
 				</section>
 

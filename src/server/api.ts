@@ -21,6 +21,7 @@ import { scanHousehold } from "./cron";
 import {
 	deletePushSubscription,
 	hashHouseholdKey,
+	listDiscoveredEvents,
 	loadHousehold,
 	savePushSubscription,
 	syncHousehold,
@@ -122,14 +123,26 @@ export async function handleApi(
 						state: string | null;
 						createdAt: string;
 					}[];
+					watchWrestlers?: {
+						personKey: string;
+						name: string;
+						team: string | null;
+						createdAt: string;
+					}[];
 				};
 				await syncHousehold(keyHash, {
 					favorites: body.favorites ?? [],
 					watchTeams: body.watchTeams ?? [],
+					watchWrestlers: body.watchWrestlers ?? [],
 				});
 				return envelope({ syncedAt: new Date().toISOString() });
 			}
 			return json({ ok: false, data: null, error: "Method not allowed" }, 405);
+		}
+
+		if (segments[0] === "discovered" && request.method === "GET") {
+			const keyHash = await householdKey(request);
+			return envelope(await listDiscoveredEvents(keyHash));
 		}
 
 		if (segments[0] === "scan" && request.method === "POST") {

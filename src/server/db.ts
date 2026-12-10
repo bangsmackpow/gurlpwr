@@ -21,9 +21,17 @@ export interface WatchTeamRow {
 	createdAt: string;
 }
 
+export interface WatchWrestlerRow {
+	personKey: string;
+	name: string;
+	team: string | null;
+	createdAt: string;
+}
+
 export interface HouseholdPayload {
 	favorites: FavoriteRow[];
 	watchTeams: WatchTeamRow[];
+	watchWrestlers: WatchWrestlerRow[];
 }
 
 export interface PushSubscriptionRow {
@@ -59,6 +67,9 @@ export async function syncHousehold(
 		).bind(keyHash, timestamp, timestamp),
 		env.DB.prepare("DELETE FROM favorites WHERE key_hash = ?").bind(keyHash),
 		env.DB.prepare("DELETE FROM watch_teams WHERE key_hash = ?").bind(keyHash),
+		env.DB.prepare("DELETE FROM watch_wrestlers WHERE key_hash = ?").bind(
+			keyHash,
+		),
 	];
 
 	for (const favorite of payload.favorites) {
@@ -102,13 +113,28 @@ export async function syncHousehold(
 		);
 	}
 
+	for (const wrestler of payload.watchWrestlers) {
+		statements.push(
+			env.DB.prepare(
+				`INSERT INTO watch_wrestlers (key_hash, person_key, name, team, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+			).bind(
+				keyHash,
+				wrestler.personKey,
+				wrestler.name,
+				wrestler.team,
+				wrestler.createdAt,
+			),
+		);
+	}
+
 	await env.DB.batch(statements);
 }
 
 export async function loadHousehold(
 	keyHash: string,
 ): Promise<HouseholdPayload> {
-	const [favorites, watchTeams] = await Promise.all([
+	const [favorites, watchTeams, watchWrestlers] = await Promise.all([
 		env.DB.prepare(
 			`SELECT follow_key, person_key, name, team, tournament_type,
               tournament_id, tournament_name, event_start_date, wrestler_id,
@@ -120,6 +146,12 @@ export async function loadHousehold(
 		env.DB.prepare(
 			`SELECT name, state, created_at
        FROM watch_teams WHERE key_hash = ? ORDER BY created_at`,
+		)
+			.bind(keyHash)
+			.all<Record<string, string | null>>(),
+		env.DB.prepare(
+			`SELECT person_key, name, team, created_at
+       FROM watch_wrestlers WHERE key_hash = ? ORDER BY created_at`,
 		)
 			.bind(keyHash)
 			.all<Record<string, string | null>>(),
@@ -143,6 +175,12 @@ export async function loadHousehold(
 		watchTeams: (watchTeams.results ?? []).map((row) => ({
 			name: row.name ?? "",
 			state: row.state,
+			createdAt: row.created_at ?? "",
+		})),
+		watchWrestlers: (watchWrestlers.results ?? []).map((row) => ({
+			personKey: row.person_key ?? "",
+			name: row.name ?? "",
+			team: row.team,
 			createdAt: row.created_at ?? "",
 		})),
 	};

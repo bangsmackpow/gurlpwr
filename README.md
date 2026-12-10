@@ -2,7 +2,7 @@
 
 A mobile-first PWA for following wrestlers through TrackWrestling and FloWrestling tournaments.
 
-Follow a wrestler from a tournament entry list, then see their next opponent, mat, bout, and every result without digging through brackets. The app is local-first: favorites live in the browser, while a household key lets a Cloudflare Worker scan watch teams and send push alerts.
+Follow a wrestler from a tournament entry list, then see their next opponent, mat, bout, and every result without digging through brackets. The app is local-first: favorites live in the browser, while a household key lets a Cloudflare Worker scan watch teams, watch wrestler names, and send push alerts.
 
 ## Stack
 
@@ -25,8 +25,17 @@ The original `vehbiu/opentw-api` is Python (Sanic + BeautifulSoup). Its data con
 - Wrestler detail page with match history across followed events
 - Installable PWA with offline app shell and cached API responses
 - Household sync to D1 and Web Push subscription storage
-- Scheduled scan for watch teams and followed wrestlers
+- Scheduled scan for watch teams, watch wrestlers, and followed wrestlers
 - TrackWrestling **and** FloWrestling sources, resolved per tournament
+
+## Current watchlist
+
+The app seeds these on first run, and they can be edited in Settings:
+
+- Teams: **Creston Panthers (IA)** and **Southwest Valley (IA)**
+- Watch wrestlers: **Lydia Williams (Creston Panthers)** and **Kodi LaMasters (Southwest Valley)**
+
+The scanner looks for those names in released entry lists even before they appear in a followed event.
 
 ## Local development
 
@@ -149,7 +158,7 @@ src/
   hooks/             TanStack Query hooks
   lib/
     opentw/          TypeScript readers, cache, service layer, types
-    app-store.ts     Local-first favorites/watch teams/household key
+    app-store.ts     Local-first favorites/watch teams/watch wrestlers/household key
     household.ts     D1 sync and push subscription helpers
     summary.ts       Next/last match aggregation
   routes/            TanStack Start pages and /api routes
@@ -161,7 +170,7 @@ public/              manifest, service worker, icons
 
 ## Local-first behavior
 
-- Favorites, watch teams, and the household key live in `localStorage`.
+- Favorites, watch teams, watch wrestlers, and the household key live in `localStorage`.
 - API responses are persisted by the service worker and TanStack Query's in-memory cache.
 - The household sync is best-effort; if the server is unavailable the app still works locally.
 - Clearing local data removes favorites and the key from that browser. Data already synced under the old key remains in D1 until removed.
@@ -169,6 +178,6 @@ public/              manifest, service worker, icons
 ## Limits
 
 - No accounts or multi-user auth. This is designed for one household.
-- TrackWrestling does not provide a global wrestler schedule; discovery works by scanning tournament entries for watch teams and followed names.
+- TrackWrestling does not provide a global wrestler schedule; discovery works by scanning tournament entries for watch teams and watch-wrestler names.
 - FloWrestling event pages are the source of truth for handed-over tournaments. If Flo has no page for an event, the API returns 404.
 - Web Push on iOS requires the PWA to be installed and iOS 16.4+.

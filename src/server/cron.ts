@@ -45,32 +45,47 @@ function isInWindow(start: string | null, end: string | null): boolean {
 	return endDate >= from && startDate <= to;
 }
 
-function participantMatchesFavorite(
+function normalizeName(value: string | null | undefined): string {
+	return (value ?? "")
+		.toLowerCase()
+		.normalize("NFKD")
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+}
+
+function participantMatchesPerson(
 	participant: Participant,
-	favorite: FavoriteRow,
+	name: string,
+	team: string | null,
+	wrestlerId?: string | null,
 ): boolean {
 	if (
-		favorite.wrestlerId &&
+		wrestlerId &&
 		participant.id !== null &&
-		String(participant.id) === favorite.wrestlerId
+		String(participant.id) === wrestlerId
 	) {
 		return true;
 	}
 
-	const normalize = (value: string | null | undefined) =>
-		(value ?? "")
-			.toLowerCase()
-			.normalize("NFKD")
-			.replace(/[^a-z0-9]+/g, " ")
-			.trim();
-
-	const participantName = normalize(participant.name);
-	const favoriteName = normalize(favorite.name);
-	if (participantName !== favoriteName) return false;
-	if (favorite.team && participant.team) {
-		return normalize(participant.team) === normalize(favorite.team);
+	const participantName = normalizeName(participant.name);
+	const targetName = normalizeName(name);
+	if (participantName !== targetName) return false;
+	if (team && participant.team) {
+		return normalizeName(participant.team) === normalizeName(team);
 	}
 	return true;
+}
+
+function participantMatchesFavorite(
+	participant: Participant,
+	favorite: FavoriteRow,
+): boolean {
+	return participantMatchesPerson(
+		participant,
+		favorite.name,
+		favorite.team,
+		favorite.wrestlerId,
+	);
 }
 
 async function buildBundle(event: EventRef): Promise<EventBundle | null> {
@@ -117,7 +132,8 @@ export async function scanHousehold(
 	discovery: boolean,
 ): Promise<void> {
 	const household = await loadHousehold(keyHash);
-	if (household.favorites.length === 0) return;
+	if (household.favorites.length === 0 && household.watchWrestlers.length === 0)
+		return;
 
 	const events = new Map<string, EventRef>();
 	for (const favorite of household.favorites) {
@@ -156,11 +172,21 @@ export async function scanHousehold(
 					} catch {
 						continue;
 					}
-					const matched = household.favorites.some((favorite) =>
-						participants.some((participant) =>
-							participantMatchesFavorite(participant, favorite),
-						),
-					);
+					const matched =
+						household.favorites.some((favorite) =>
+							participants.some((participant) =>
+								participantMatchesFavorite(participant, favorite),
+							),
+						) ||
+						household.watchWrestlers.some((wrestler) =>
+							participants.some((participant) =>
+								participantMatchesPerson(
+									participant,
+									wrestler.name,
+									wrestler.team,
+								),
+							),
+						);
 					if (!matched) continue;
 
 					events.set(key, {
@@ -210,10 +236,6 @@ export async function scanHousehold(
 				favorite.tournamentType === event.type &&
 				Number(favorite.tournamentId) === event.id,
 		);
-		const favoriteSet =
-			directFavorites.length > 0 ? directFavorites : household.favorites;
-		if (favoriteSet.length === 0) continue;
-
 		const bundle = await buildBundle(event);
 		if (!bundle) continue;
 		if (!bundle.info.name && event.name) bundle.info.name = event.name;
@@ -225,14 +247,72 @@ export async function scanHousehold(
 			participants = [];
 		}
 
-		for (const favorite of favoriteSet) {
+		interface Candidate {
+			personKey: string;
+			name: string;
+			team: string | null;
+			wrestlerId: string | null;
+			weightClass: string | null;
+			division: string | null;
+			createdAt: string;
+			watchOnly: boolean;
+		}
+
+		const candidates = new Map<string, Candidate>();
+		for (const favorite of household.favorites) {
 			const participant =
 				participants.find((entry) =>
 					participantMatchesFavorite(entry, favorite),
 				) ?? null;
+			const isDirect = directFavorites.some(
+				(entry) => entry.personKey === favorite.personKey,
+			);
+			if (!participant && !isDirect) continue;
+			candidates.set(favorite.personKey, {
+				personKey: favorite.personKey,
+				name: favorite.name,
+				team: favorite.team,
+				wrestlerId: participant?.id
+					? String(participant.id)
+					: favorite.wrestlerId,
+				weightClass: participant?.weight_class ?? favorite.weightClass,
+				division: participant?.division ?? favorite.division,
+				createdAt: favorite.createdAt,
+				watchOnly: !isDirect,
+			});
+		}
 
-			if (directFavorites.length === 0 && !participant) continue;
-			const weightClass = participant?.weight_class ?? favorite.weightClass;
+		for (const wrestler of household.watchWrestlers) {
+			const participant = participants.find((entry) =>
+				participantMatchesPerson(entry, wrestler.name, wrestler.team),
+			);
+			if (!participant) continue;
+			if (candidates.has(wrestler.personKey)) continue;
+			candidates.set(wrestler.personKey, {
+				personKey: wrestler.personKey,
+				name: wrestler.name,
+				team: wrestler.team,
+				wrestlerId: participant.id ? String(participant.id) : null,
+				weightClass: participant.weight_class,
+				division: participant.division,
+				createdAt: wrestler.createdAt,
+				watchOnly: true,
+			});
+		}
+
+		if (candidates.size === 0) continue;
+
+		for (const candidate of candidates.values()) {
+			const participant =
+				participants.find((entry) =>
+					participantMatchesPerson(
+						entry,
+						candidate.name,
+						candidate.team,
+						candidate.wrestlerId,
+					),
+				) ?? null;
+			const weightClass = candidate.weightClass;
 
 			let bracketSheet = null;
 			if (weightClass && bundle.brackets.weights.length > 0) {
@@ -259,17 +339,17 @@ export async function scanHousehold(
 
 			const summary = summarizeWrestler(
 				{
-					personKey: favorite.personKey,
-					name: favorite.name,
-					team: favorite.team,
+					personKey: candidate.personKey,
+					name: candidate.name,
+					team: candidate.team,
 					tournamentType: event.type,
 					tournamentId: event.id,
 					tournamentName: event.name,
 					eventStartDate: event.startDate,
-					wrestlerId: favorite.wrestlerId,
+					wrestlerId: candidate.wrestlerId,
 					weightClass,
-					division: favorite.division,
-					createdAt: favorite.createdAt,
+					division: candidate.division,
+					createdAt: candidate.createdAt,
 				},
 				bundle,
 				bracketSheet,
@@ -290,9 +370,21 @@ export async function scanHousehold(
 
 			const previous = await loadWrestlerState(
 				keyHash,
-				favorite.personKey,
+				candidate.personKey,
 				eventKey(event.type, event.id),
 			);
+
+			if (!previous && candidate.watchOnly) {
+				const foundKey = `${eventKey(event.type, event.id)}:${candidate.personKey}:found`;
+				if (await markNotification(keyHash, foundKey)) {
+					await sendPushToHousehold(keyHash, {
+						title: `${candidate.name} found at ${event.name}`,
+						body: [candidate.team, weightClass].filter(Boolean).join(" · "),
+						tag: foundKey,
+						url: `/tournaments/${event.type}/${event.id}`,
+					});
+				}
+			}
 
 			if (previous) {
 				let message: { kind: string; title: string; body: string } | null =
@@ -304,7 +396,7 @@ export async function scanHousehold(
 				) {
 					message = {
 						kind: "on-deck",
-						title: `${favorite.name} is on deck`,
+						title: `${candidate.name} is on deck`,
 						body: [event.name, next].filter(Boolean).join(" · "),
 					};
 				} else if (
@@ -313,31 +405,31 @@ export async function scanHousehold(
 				) {
 					message = {
 						kind: "wrestling",
-						title: `${favorite.name} is wrestling`,
+						title: `${candidate.name} is wrestling`,
 						body: [event.name, next].filter(Boolean).join(" · "),
 					};
 				} else if (next && next !== previous.nextLabel) {
 					message = {
 						kind: "next",
-						title: `${favorite.name}: ${next}`,
+						title: `${candidate.name}: ${next}`,
 						body: event.name,
 					};
 				} else if (lastResult && lastResult !== previous.lastResult) {
 					message = {
 						kind: "result",
-						title: `${favorite.name}: ${lastResult}`,
+						title: `${candidate.name}: ${lastResult}`,
 						body: event.name,
 					};
 				} else if (!previous.nextLabel && next) {
 					message = {
 						kind: "bracket",
-						title: `${favorite.name}'s bracket is out`,
+						title: `${candidate.name}'s bracket is out`,
 						body: [event.name, next].filter(Boolean).join(" · "),
 					};
 				}
 
 				if (message) {
-					const notificationKey = `${eventKey(event.type, event.id)}:${favorite.personKey}:${message.kind}:${next ?? ""}:${lastResult ?? ""}`;
+					const notificationKey = `${eventKey(event.type, event.id)}:${candidate.personKey}:${message.kind}:${next ?? ""}:${lastResult ?? ""}`;
 					const isNew = await markNotification(keyHash, notificationKey);
 					if (isNew) {
 						await sendPushToHousehold(keyHash, {
@@ -352,7 +444,7 @@ export async function scanHousehold(
 
 			await saveWrestlerState(
 				keyHash,
-				favorite.personKey,
+				candidate.personKey,
 				eventKey(event.type, event.id),
 				{
 					nextLabel: next,
@@ -366,9 +458,7 @@ export async function scanHousehold(
 
 export async function runScheduled(event: ScheduledController): Promise<void> {
 	const discovery = event.cron === "0 */6 * * *";
-	console.log("gurlpwr cron start", event.cron, discovery);
 	const households = await listHouseholds();
-	console.log("gurlpwr cron households", households.length);
 	for (const keyHash of households) {
 		try {
 			await scanHousehold(keyHash, discovery);

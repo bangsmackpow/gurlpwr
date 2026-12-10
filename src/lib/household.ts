@@ -27,6 +27,7 @@ function payload() {
 			createdAt: favorite.createdAt,
 		})),
 		watchTeams: state.watchTeams,
+		watchWrestlers: state.watchWrestlers,
 	};
 }
 
@@ -36,6 +37,7 @@ function fingerprint(): string {
 		key: state.householdKey,
 		favorites: state.favorites,
 		watchTeams: state.watchTeams,
+		watchWrestlers: state.watchWrestlers,
 	});
 }
 

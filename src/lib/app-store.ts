@@ -1,3 +1,4 @@
+import { personKey as makePersonKey } from "./opentw/text";
 import type { EventTypeAlias } from "./opentw/types";
 import { createLocalStore } from "./store";
 
@@ -21,10 +22,47 @@ export interface WatchTeam {
 	createdAt: string;
 }
 
+export interface WatchWrestler {
+	personKey: string;
+	name: string;
+	team: string | null;
+	createdAt: string;
+}
+
+const STARTER_WATCH_TEAMS: WatchTeam[] = [
+	{
+		name: "Creston Panthers",
+		state: "IA",
+		createdAt: "2026-12-10T00:00:00.000Z",
+	},
+	{
+		name: "Southwest Valley",
+		state: "IA",
+		createdAt: "2026-12-10T00:00:00.000Z",
+	},
+];
+
+const STARTER_WATCH_WRESTLERS: WatchWrestler[] = [
+	{
+		personKey: "lydia williams|creston panthers",
+		name: "Lydia Williams",
+		team: "Creston Panthers",
+		createdAt: "2026-12-10T00:00:00.000Z",
+	},
+	{
+		personKey: "kodi lamasters|southwest valley",
+		name: "Kodi LaMasters",
+		team: "Southwest Valley",
+		createdAt: "2026-12-10T00:00:00.000Z",
+	},
+];
+
 export interface AppState {
 	householdKey: string;
 	favorites: FollowedWrestler[];
 	watchTeams: WatchTeam[];
+	watchWrestlers: WatchWrestler[];
+	hasSeededWatchlist: boolean;
 	pushEnabled: boolean;
 	lastSyncAt: string | null;
 }
@@ -44,6 +82,8 @@ function initialState(): AppState {
 		householdKey: "",
 		favorites: [],
 		watchTeams: [],
+		watchWrestlers: [],
+		hasSeededWatchlist: false,
 		pushEnabled: false,
 		lastSyncAt: null,
 	};
@@ -70,8 +110,24 @@ export function ensureHouseholdKey(): string {
 	return householdKey;
 }
 
+function seedStarterWatchlist(): void {
+	const current = appStore.get();
+	if (current.hasSeededWatchlist) return;
+	appStore.set({
+		...current,
+		watchTeams:
+			current.watchTeams.length > 0 ? current.watchTeams : STARTER_WATCH_TEAMS,
+		watchWrestlers:
+			current.watchWrestlers.length > 0
+				? current.watchWrestlers
+				: STARTER_WATCH_WRESTLERS,
+		hasSeededWatchlist: true,
+	});
+}
+
 if (typeof window !== "undefined") {
 	ensureHouseholdKey();
+	seedStarterWatchlist();
 }
 
 export function followKey(
@@ -197,6 +253,38 @@ export function removeWatchTeam(name: string, state: string | null): void {
 		...current,
 		watchTeams: current.watchTeams.filter(
 			(team) => team.name !== name || (team.state ?? "") !== (state ?? ""),
+		),
+	});
+}
+
+export function addWatchWrestler(name: string, team: string | null): void {
+	const current = appStore.get();
+	const normalized = name.trim();
+	if (!normalized) return;
+	const key = makePersonKey(normalized, team);
+	if (current.watchWrestlers.some((wrestler) => wrestler.personKey === key)) {
+		return;
+	}
+	appStore.set({
+		...current,
+		watchWrestlers: [
+			...current.watchWrestlers,
+			{
+				personKey: key,
+				name: normalized,
+				team: team?.trim() || null,
+				createdAt: new Date().toISOString(),
+			},
+		],
+	});
+}
+
+export function removeWatchWrestler(personKey: string): void {
+	const current = appStore.get();
+	appStore.set({
+		...current,
+		watchWrestlers: current.watchWrestlers.filter(
+			(wrestler) => wrestler.personKey !== personKey,
 		),
 	});
 }
