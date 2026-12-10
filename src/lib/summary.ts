@@ -1,7 +1,7 @@
 import type { EventBundle } from "#/hooks/use-event-data";
 import type { FollowedWrestler } from "./app-store";
 import { matchOutcome, opponentFor } from "./format";
-import { normalizePerson } from "./opentw/text";
+import { normalizePerson, teamsMatch } from "./opentw/text";
 import type {
 	BracketBout,
 	BracketSheet,
@@ -45,7 +45,7 @@ function sideMatches(
 	if (!side) return false;
 	if (normalizePerson(side.name) !== normalizePerson(name)) return false;
 	if (team && side.team) {
-		return normalizePerson(side.team) === normalizePerson(team);
+		return teamsMatch(side.team, team);
 	}
 	return true;
 }
@@ -102,7 +102,7 @@ function nameMatchesAssignment(
 		if (!wrestler) continue;
 		if (normalizePerson(wrestler.name) !== target) continue;
 		if (targetTeam && wrestler.team.name) {
-			if (normalizePerson(wrestler.team.name) !== targetTeam) continue;
+			if (!teamsMatch(wrestler.team.name, team)) continue;
 		}
 		return true;
 	}

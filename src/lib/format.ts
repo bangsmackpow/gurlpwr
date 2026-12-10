@@ -1,5 +1,5 @@
 import { formatDateRange, todayIso } from "./opentw/dates";
-import { normalizePerson } from "./opentw/text";
+import { normalizePerson, teamsMatch } from "./opentw/text";
 import type { MatchResult, Tournament } from "./opentw/types";
 
 export type EventStatus = "upcoming" | "live" | "completed";
@@ -51,7 +51,7 @@ export function matchOutcome(
 		Boolean(
 			competitorName &&
 				normalizePerson(competitorName) === target &&
-				(!targetTeam || normalizePerson(competitorTeam ?? "") === targetTeam),
+				(!targetTeam || teamsMatch(competitorTeam, team)),
 		);
 
 	if (same(match.winner?.name ?? null, match.winner?.team ?? null)) return "W";
