@@ -35,11 +35,16 @@ export interface WatchWrestler {
 	createdAt: string;
 }
 
-const WATCHLIST_VERSION = 2;
+const WATCHLIST_VERSION = 3;
 
 const STARTER_WATCH_TEAMS: WatchTeam[] = [
 	{
 		name: "Creston Panthers",
+		state: "IA",
+		createdAt: "2026-12-10T00:00:00.000Z",
+	},
+	{
+		name: "Creston",
 		state: "IA",
 		createdAt: "2026-12-10T00:00:00.000Z",
 	},

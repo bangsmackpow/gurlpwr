@@ -32,7 +32,7 @@ The original `vehbiu/opentw-api` is Python (Sanic + BeautifulSoup). Its data con
 
 The app seeds these on first run, and they can be edited in Settings:
 
-- Teams: **Creston Panthers (IA)** and **Southwest Valley (IA)**
+- Teams: **Creston Panthers (IA)**, **Creston (IA)**, and **Southwest Valley (IA)**
 - Watch wrestlers: **Lydia Williams (Creston Panthers, girls high school, ~170 lb)** and **Kodi LaMasters (Southwest Valley, girls middle school)**
 
 The scanner looks for those names in released entry lists even before they appear in a followed event, and uses the gender/level/weight hints to avoid matching the wrong division.
