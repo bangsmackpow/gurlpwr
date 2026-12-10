@@ -157,7 +157,7 @@ export async function loadHousehold(
 			.bind(keyHash)
 			.all<Record<string, string | null>>(),
 		env.DB.prepare(
-			`SELECT person_key, name, team, created_at
+			`SELECT person_key, name, team, gender, level, weight, created_at
        FROM watch_wrestlers WHERE key_hash = ? ORDER BY created_at`,
 		)
 			.bind(keyHash)
