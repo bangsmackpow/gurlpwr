@@ -22,12 +22,20 @@ export interface WatchTeam {
 	createdAt: string;
 }
 
+export type WatchGender = "girls" | "boys";
+export type WatchLevel = "high school" | "middle school";
+
 export interface WatchWrestler {
 	personKey: string;
 	name: string;
 	team: string | null;
+	gender: WatchGender | null;
+	level: WatchLevel | null;
+	weight: string | null;
 	createdAt: string;
 }
+
+const WATCHLIST_VERSION = 2;
 
 const STARTER_WATCH_TEAMS: WatchTeam[] = [
 	{
@@ -47,12 +55,18 @@ const STARTER_WATCH_WRESTLERS: WatchWrestler[] = [
 		personKey: "lydia williams|creston panthers",
 		name: "Lydia Williams",
 		team: "Creston Panthers",
+		gender: "girls",
+		level: "high school",
+		weight: "170",
 		createdAt: "2026-12-10T00:00:00.000Z",
 	},
 	{
 		personKey: "kodi lamasters|southwest valley",
 		name: "Kodi LaMasters",
 		team: "Southwest Valley",
+		gender: "girls",
+		level: "middle school",
+		weight: null,
 		createdAt: "2026-12-10T00:00:00.000Z",
 	},
 ];
@@ -63,6 +77,7 @@ export interface AppState {
 	watchTeams: WatchTeam[];
 	watchWrestlers: WatchWrestler[];
 	hasSeededWatchlist: boolean;
+	watchlistVersion: number;
 	pushEnabled: boolean;
 	lastSyncAt: string | null;
 }
@@ -84,6 +99,7 @@ function initialState(): AppState {
 		watchTeams: [],
 		watchWrestlers: [],
 		hasSeededWatchlist: false,
+		watchlistVersion: 0,
 		pushEnabled: false,
 		lastSyncAt: null,
 	};
@@ -112,16 +128,38 @@ export function ensureHouseholdKey(): string {
 
 function seedStarterWatchlist(): void {
 	const current = appStore.get();
-	if (current.hasSeededWatchlist) return;
+	if (current.watchlistVersion >= WATCHLIST_VERSION) return;
+
+	const teamMap = new Map(
+		current.watchTeams.map((team) => [
+			`${team.name.toLowerCase()}|${team.state ?? ""}`,
+			team,
+		]),
+	);
+	for (const team of STARTER_WATCH_TEAMS) {
+		const key = `${team.name.toLowerCase()}|${team.state ?? ""}`;
+		if (!teamMap.has(key)) teamMap.set(key, team);
+	}
+
+	const wrestlerMap = new Map(
+		current.watchWrestlers.map((wrestler) => [wrestler.personKey, wrestler]),
+	);
+	for (const wrestler of STARTER_WATCH_WRESTLERS) {
+		const existing = wrestlerMap.get(wrestler.personKey);
+		wrestlerMap.set(
+			wrestler.personKey,
+			existing
+				? { ...existing, ...wrestler, createdAt: existing.createdAt }
+				: wrestler,
+		);
+	}
+
 	appStore.set({
 		...current,
-		watchTeams:
-			current.watchTeams.length > 0 ? current.watchTeams : STARTER_WATCH_TEAMS,
-		watchWrestlers:
-			current.watchWrestlers.length > 0
-				? current.watchWrestlers
-				: STARTER_WATCH_WRESTLERS,
+		watchTeams: [...teamMap.values()],
+		watchWrestlers: [...wrestlerMap.values()],
 		hasSeededWatchlist: true,
+		watchlistVersion: WATCHLIST_VERSION,
 	});
 }
 
@@ -257,7 +295,15 @@ export function removeWatchTeam(name: string, state: string | null): void {
 	});
 }
 
-export function addWatchWrestler(name: string, team: string | null): void {
+export function addWatchWrestler(
+	name: string,
+	team: string | null,
+	details: {
+		gender?: WatchGender | null;
+		level?: WatchLevel | null;
+		weight?: string | null;
+	} = {},
+): void {
 	const current = appStore.get();
 	const normalized = name.trim();
 	if (!normalized) return;
@@ -273,6 +319,9 @@ export function addWatchWrestler(name: string, team: string | null): void {
 				personKey: key,
 				name: normalized,
 				team: team?.trim() || null,
+				gender: details.gender ?? null,
+				level: details.level ?? null,
+				weight: details.weight?.trim() || null,
 				createdAt: new Date().toISOString(),
 			},
 		],

@@ -54,11 +54,54 @@ function normalizeName(value: string | null | undefined): string {
 		.trim();
 }
 
+interface PersonContext {
+	gender?: string | null;
+	level?: string | null;
+	weight?: string | null;
+	eventName?: string | null;
+}
+
+function hasGirls(text: string): boolean {
+	return /\b(girls?|women|female)\b/.test(text);
+}
+
+function hasBoys(text: string): boolean {
+	return /\b(boys?|men|male)\b/.test(text);
+}
+
+function hasMiddleSchool(text: string): boolean {
+	return /\b(middle|junior high|jh|ms|7th|8th)\b/.test(text);
+}
+
+function hasHighSchool(text: string): boolean {
+	return /\b(high school|hs|varsity|jv|9th|10th|11th|12th|freshman|sophomore|junior|senior)\b/.test(
+		text,
+	);
+}
+
+function weightMatches(
+	participant: Participant,
+	targetWeight: string | null | undefined,
+): boolean {
+	if (!targetWeight) return true;
+	const target = Number.parseFloat(targetWeight.replace(/[^\d.]/g, ""));
+	if (!Number.isFinite(target)) return true;
+	const text = [participant.weight_class, participant.weight]
+		.filter(Boolean)
+		.join(" ");
+	const numbers = [...text.matchAll(/\d+(?:\.\d+)?/g)].map((match) =>
+		Number.parseFloat(match[0]),
+	);
+	if (numbers.length === 0) return true;
+	return numbers.some((number) => Math.abs(number - target) <= 12);
+}
+
 function participantMatchesPerson(
 	participant: Participant,
 	name: string,
 	team: string | null,
 	wrestlerId?: string | null,
+	context: PersonContext = {},
 ): boolean {
 	if (
 		wrestlerId &&
@@ -71,9 +114,39 @@ function participantMatchesPerson(
 	const participantName = normalizeName(participant.name);
 	const targetName = normalizeName(name);
 	if (participantName !== targetName) return false;
-	if (team && participant.team) {
-		return teamsMatch(participant.team, team);
+	if (team && participant.team && !teamsMatch(participant.team, team)) {
+		return false;
 	}
+
+	const contextText = normalizeName(
+		[context.eventName, participant.division, participant.weight_class]
+			.filter(Boolean)
+			.join(" "),
+	);
+	if (
+		context.gender === "girls" &&
+		hasBoys(contextText) &&
+		!hasGirls(contextText)
+	) {
+		return false;
+	}
+	if (
+		context.gender === "boys" &&
+		hasGirls(contextText) &&
+		!hasBoys(contextText)
+	) {
+		return false;
+	}
+	if (context.level === "middle school") {
+		if (hasHighSchool(contextText) && !hasMiddleSchool(contextText))
+			return false;
+	}
+	if (context.level === "high school") {
+		if (hasMiddleSchool(contextText) && !hasHighSchool(contextText))
+			return false;
+	}
+	if (!weightMatches(participant, context.weight)) return false;
+
 	return true;
 }
 
@@ -255,6 +328,9 @@ export async function scanHousehold(
 			wrestlerId: string | null;
 			weightClass: string | null;
 			division: string | null;
+			gender: string | null;
+			level: string | null;
+			weightTarget: string | null;
 			createdAt: string;
 			watchOnly: boolean;
 		}
@@ -278,6 +354,9 @@ export async function scanHousehold(
 					: favorite.wrestlerId,
 				weightClass: participant?.weight_class ?? favorite.weightClass,
 				division: participant?.division ?? favorite.division,
+				gender: null,
+				level: null,
+				weightTarget: null,
 				createdAt: favorite.createdAt,
 				watchOnly: !isDirect,
 			});
@@ -285,7 +364,18 @@ export async function scanHousehold(
 
 		for (const wrestler of household.watchWrestlers) {
 			const participant = participants.find((entry) =>
-				participantMatchesPerson(entry, wrestler.name, wrestler.team),
+				participantMatchesPerson(
+					entry,
+					wrestler.name,
+					wrestler.team,
+					undefined,
+					{
+						gender: wrestler.gender,
+						level: wrestler.level,
+						weight: wrestler.weight,
+						eventName: event.name,
+					},
+				),
 			);
 			if (!participant) continue;
 			if (candidates.has(wrestler.personKey)) continue;
@@ -296,6 +386,9 @@ export async function scanHousehold(
 				wrestlerId: participant.id ? String(participant.id) : null,
 				weightClass: participant.weight_class,
 				division: participant.division,
+				gender: wrestler.gender,
+				level: wrestler.level,
+				weightTarget: wrestler.weight,
 				createdAt: wrestler.createdAt,
 				watchOnly: true,
 			});
@@ -311,6 +404,14 @@ export async function scanHousehold(
 						candidate.name,
 						candidate.team,
 						candidate.wrestlerId,
+						candidate.watchOnly
+							? {
+									gender: candidate.gender,
+									level: candidate.level,
+									weight: candidate.weightTarget,
+									eventName: event.name,
+								}
+							: undefined,
 					),
 				) ?? null;
 			const weightClass = candidate.weightClass;

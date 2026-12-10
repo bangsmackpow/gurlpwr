@@ -127,6 +127,9 @@ export async function handleApi(
 						personKey: string;
 						name: string;
 						team: string | null;
+						gender: string | null;
+						level: string | null;
+						weight: string | null;
 						createdAt: string;
 					}[];
 				};

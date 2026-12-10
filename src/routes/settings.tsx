@@ -50,6 +50,13 @@ function SettingsPage() {
 	const [teamState, setTeamState] = useState("");
 	const [wrestlerName, setWrestlerName] = useState("");
 	const [wrestlerTeam, setWrestlerTeam] = useState("");
+	const [wrestlerGender, setWrestlerGender] = useState<"girls" | "boys" | "">(
+		"",
+	);
+	const [wrestlerLevel, setWrestlerLevel] = useState<
+		"high school" | "middle school" | ""
+	>("");
+	const [wrestlerWeight, setWrestlerWeight] = useState("");
 	const [pushBusy, setPushBusy] = useState(false);
 	const [pushError, setPushError] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
@@ -277,42 +284,91 @@ function SettingsPage() {
 							released. The scanner looks for them in every watch-team event.
 						</p>
 						<form
-							className="mt-3 grid grid-cols-[1fr_1fr_auto] gap-2"
+							className="mt-3 space-y-2"
 							onSubmit={(event) => {
 								event.preventDefault();
-								addWatchWrestler(wrestlerName, wrestlerTeam || null);
+								addWatchWrestler(wrestlerName, wrestlerTeam || null, {
+									gender: wrestlerGender || null,
+									level: wrestlerLevel || null,
+									weight: wrestlerWeight || null,
+								});
 								setWrestlerName("");
 								setWrestlerTeam("");
+								setWrestlerGender("");
+								setWrestlerLevel("");
+								setWrestlerWeight("");
 							}}
 						>
-							<div>
-								<Label htmlFor="watch-wrestler" className="sr-only">
-									Wrestler
-								</Label>
+							<div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+								<div>
+									<Label htmlFor="watch-wrestler" className="sr-only">
+										Wrestler
+									</Label>
+									<Input
+										id="watch-wrestler"
+										value={wrestlerName}
+										onChange={(event) => setWrestlerName(event.target.value)}
+										placeholder="Wrestler name"
+									/>
+								</div>
+								<div>
+									<Label htmlFor="watch-wrestler-team" className="sr-only">
+										Team
+									</Label>
+									<Input
+										id="watch-wrestler-team"
+										value={wrestlerTeam}
+										onChange={(event) => setWrestlerTeam(event.target.value)}
+										placeholder="Team"
+									/>
+								</div>
+								<Button
+									type="submit"
+									className="font-bold uppercase tracking-wider"
+								>
+									Add
+								</Button>
+							</div>
+							<div className="grid grid-cols-3 gap-2">
+								<select
+									aria-label="Girls or boys"
+									value={wrestlerGender}
+									onChange={(event) =>
+										setWrestlerGender(
+											event.target.value as "girls" | "boys" | "",
+										)
+									}
+									className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+								>
+									<option value="">Any gender</option>
+									<option value="girls">Girls</option>
+									<option value="boys">Boys</option>
+								</select>
+								<select
+									aria-label="School level"
+									value={wrestlerLevel}
+									onChange={(event) =>
+										setWrestlerLevel(
+											event.target.value as
+												| "high school"
+												| "middle school"
+												| "",
+										)
+									}
+									className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+								>
+									<option value="">Any level</option>
+									<option value="high school">High school</option>
+									<option value="middle school">Middle school</option>
+								</select>
 								<Input
-									id="watch-wrestler"
-									value={wrestlerName}
-									onChange={(event) => setWrestlerName(event.target.value)}
-									placeholder="Wrestler name"
+									aria-label="Approximate weight"
+									value={wrestlerWeight}
+									onChange={(event) => setWrestlerWeight(event.target.value)}
+									placeholder="Weight"
+									inputMode="numeric"
 								/>
 							</div>
-							<div>
-								<Label htmlFor="watch-wrestler-team" className="sr-only">
-									Team
-								</Label>
-								<Input
-									id="watch-wrestler-team"
-									value={wrestlerTeam}
-									onChange={(event) => setWrestlerTeam(event.target.value)}
-									placeholder="Team"
-								/>
-							</div>
-							<Button
-								type="submit"
-								className="font-bold uppercase tracking-wider"
-							>
-								Add
-							</Button>
 						</form>
 						<div className="mt-3 space-y-2">
 							{state.watchWrestlers.length === 0 ? (
@@ -330,7 +386,18 @@ function SettingsPage() {
 												{wrestler.name}
 											</p>
 											<p className="truncate text-xs text-muted-foreground">
-												{wrestler.team ?? "Team TBA"}
+												{[
+													wrestler.team,
+													wrestler.gender === "girls"
+														? "Girls"
+														: wrestler.gender === "boys"
+															? "Boys"
+															: null,
+													wrestler.level,
+													wrestler.weight ? `${wrestler.weight} lb` : null,
+												]
+													.filter(Boolean)
+													.join(" · ") || "Team TBA"}
 											</p>
 										</div>
 										<Button

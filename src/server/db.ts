@@ -25,6 +25,9 @@ export interface WatchWrestlerRow {
 	personKey: string;
 	name: string;
 	team: string | null;
+	gender: string | null;
+	level: string | null;
+	weight: string | null;
 	createdAt: string;
 }
 
@@ -181,6 +184,9 @@ export async function loadHousehold(
 			personKey: row.person_key ?? "",
 			name: row.name ?? "",
 			team: row.team,
+			gender: row.gender,
+			level: row.level,
+			weight: row.weight,
 			createdAt: row.created_at ?? "",
 		})),
 	};
