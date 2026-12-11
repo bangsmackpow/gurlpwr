@@ -1,0 +1,271 @@
+# AGENTS.md — gurlpwr
+
+Read this before changing the project. It captures the decisions, current cloud state, and the places that are easy to break.
+
+## What this is
+
+`gurlpwr` is a personal/family PWA for following wrestlers through **TrackWrestling** and **FloWrestling**. The primary use case is:
+
+1. Search an event.
+2. Open the entry list.
+3. Follow a wrestler.
+4. See their next opponent, mat/bout, and every result.
+5. Let a scheduled Worker discover new events for a watchlist and send Web Push alerts.
+
+The app is **local-first**: favorites, watch rules, and the household key live in browser `localStorage`. A D1 database stores only what the background Worker needs: hashed household keys, copied favorites/watch rules, push subscriptions, discovered events, and notification state.
+
+## Current deployment
+
+- **Live:** https://gurlpwr.curtislamasters.workers.dev
+- **Repo:** https://github.com/bangsmackpow/gurlpwr
+- **Cloudflare account:** Curtislamasters@gmail.com
+- **Worker:** `gurlpwr`
+- **D1:** `gurlpwr` — `d630999d-a6ae-464c-9766-452d53b2d7a2`
+- **Migrations applied remotely:** `0001`, `0002`, `0003`
+- **Cron:** `*/10 * * * *` and `0 */6 * * *`
+- **VAPID:** public key is a `wrangler.jsonc` var; `VAPID_PRIVATE_KEY` is a Worker secret
+- **CI/CD:** repo is pushed and manually deployed. **Workers Builds is not connected yet**; the available Wrangler token did not have Workers Builds API scope. Connect it once in the dashboard (steps in README).
+
+Do not print, commit, or paste `.dev.vars`, the VAPID private key, or the household keys of real users.
+
+## Current watchlist defaults
+
+Seeded in `src/lib/app-store.ts` and migrated by `watchlistVersion` (currently `3`):
+
+- Teams: **Creston Panthers (IA)**, **Creston (IA)**, **Southwest Valley (IA)**
+- **Lydia Williams** — Creston Panthers / Creston · **girls · high school · ~170 lb**
+- **Kodi LaMasters** — Southwest Valley · **girls · middle school**
+
+Background:
+- Kodi was found in the **Riverside JH Girls Wrestling Meet** on Dec 10, 2026.
+- Lydia had not appeared in a released Creston entry list as of Dec 11, 2026. The watch rule waits for entries to publish.
+- Both `Creston` and `Creston Panthers` are watched because high-school entries usually list the school as “Creston”, while youth/club entries may say “Creston Panthers”.
+
+## Commands
+
+```bash
+npm install
+npm run dev                 # Vite + Cloudflare dev server; port may shift from 3000
+npm run build               # production build (Vite only, no typecheck)
+npm run preview             # preview the production build locally
+npm run typecheck           # tsc --noEmit
+npx biome check src scripts # lint/format check
+npx biome check --write src scripts
+npm run db:migrate:local
+npm run db:migrate:remote
+npx tsx scripts/smoke-api.ts
+node scripts/generate-icons.mjs
+node scripts/generate-vapid-keys.mjs
+npm run deploy              # build + wrangler deploy
+```
+
+Use `CLOUDFLARE_ACCOUNT_ID=0e528c886015cce349076fb7db222a88` for Wrangler commands if the CLI picks the wrong account.
+
+## Architecture map
+
+```
+src/
+  routes/
+    __root.tsx                         root shell, PWA boot, QueryClientProvider
+    index.tsx                          dashboard: followed wrestlers + discovered events
+    search.tsx                         tournament search
+    tournaments.$type.$id.tsx          entries, results, brackets, live tabs
+    wrestlers.$key.tsx                 wrestler detail and match history
+    settings.tsx                       install, push, household key, scan, watch rules
+    api/$.ts                           dynamic server-route entry -> src/server/api.ts
+  server/
+    api.ts                             API router + household/push/scan endpoints
+    db.ts                              D1 queries and household sync
+    cron.ts                            discovery + notification state machine
+    push.ts                            VAPID Web Push sender
+  server.ts                            Worker entry: fetch + scheduled
+  lib/
+    opentw/
+      service.ts                       source resolution + public API functions
+      trackwrestling.ts                TrackWrestling search/info/live/bracket readers
+      details.ts                       TrackWrestling entries/results readers
+      flowrestling.ts                  Flo HTML/RSC + event-hub readers
+      upstream.ts                      fetch, cookies, throttle, error mapping
+      cache.ts                         isolate + Cache API TTL cache
+      types.ts                         shared data shapes
+      dates.ts, text.ts                date/venue/name/team helpers
+    app-store.ts                       local-first store, watchlist seed/migration
+    household.ts                       debounced D1 sync, push subscribe helpers
+    api-client.ts                      typed client for /api
+    summary.ts                         next/last match aggregation
+    format.ts                          status, labels, flexible match/team matching
+    pwa.ts                             SW registration, install prompt
+  components/                          app UI + shadcn/ui primitives
+migrations/                            D1 schema
+public/                                manifest, sw.js, icons
+scripts/                               VAPID keys, icons, live smoke test
+```
+
+## Cloudflare / Worker gotchas
+
+- **No random values at module scope.** Cloudflare disallows `crypto.getRandomValues`, timers, and I/O while modules evaluate. The local store starts with an empty household key and generates it lazily in the browser (`ensureHouseholdKey`). Do not move that back into `initialState`.
+- `src/server.ts` is a custom Worker entry. It wraps the TanStack Start `fetch` handler and exports `scheduled`.
+- Server code reads bindings via `import { env } from 'cloudflare:workers'`.
+- The Vite Cloudflare plugin generates `dist/server/wrangler.json`; `wrangler deploy` uses that. Keep `main: "src/server.ts"` in the source config.
+- `worker-configuration.d.ts` is generated with `npm run cf-typegen`; commit it or regenerate it after changing bindings.
+- TanStack Start server routes live in `src/routes/api/$.ts`; heavy server imports are dynamically imported inside the handler so they do not land in the client bundle.
+
+## Local-first / D1 model
+
+Browser (`gurlpwr.state.v1`):
+
+```ts
+{
+  householdKey: string
+  favorites: FollowedWrestler[]
+  watchTeams: WatchTeam[]
+  watchWrestlers: WatchWrestler[]
+  hasSeededWatchlist: boolean
+  watchlistVersion: number
+  pushEnabled: boolean
+  lastSyncAt: string | null
+}
+```
+
+- `household.ts` debounces a full-state sync to `POST /api/household`.
+- The server stores `SHA-256(householdKey)`, never the raw key.
+- `syncHousehold` deletes and reinserts the household's favorites/watch rows. Keep all fields in the sync payload when adding a field.
+- If you add a watch-rule field, update all of these together:
+  - `WatchWrestler` in `src/lib/app-store.ts`
+  - `WatchWrestlerRow` in `src/server/db.ts`
+  - the insert and select SQL in `src/server/db.ts`
+  - the API body type + `watchWrestlers` passthrough in `src/server/api.ts`
+  - `payload()` in `src/lib/household.ts` (it currently sends the whole array)
+  - the Settings form/display
+  - `participantMatchesPerson` in `src/server/cron.ts`
+  - the D1 migration
+- `watchlistVersion` migrations merge built-in defaults into existing devices without wiping custom rules.
+
+## Matching rules (important for girls wrestling)
+
+`participantMatchesPerson` in `src/server/cron.ts`:
+
+- Name must normalize exactly.
+- Team matching is fuzzy/inclusive: `Creston` ↔ `Creston Panthers`, `Southwest Valley` ↔ `Southwest Valley Middle School`.
+- Gender context is built from event name + participant division + weight class. A girls rule is rejected from an explicitly boys context, and vice versa.
+- Level context looks for `middle/junior high/jh/ms/7th/8th` vs `high school/hs/varsity/jv/9th–12th/freshman…`.
+- Weight allows roughly ±12 lb around the target.
+- Early `wrestlerId` matches bypass the division checks; watch rules do not carry a wrestler id, event favorites do.
+- Favorites are event-specific and intentionally skip the gender/level/weight context.
+
+`matchOutcome` in `src/lib/format.ts` and `sideMatches` / `nameMatchesAssignment` in `src/lib/summary.ts` also use flexible team matching so result history still matches when the source lists a shorter team name.
+
+## Data source behavior
+
+### Source resolution
+
+TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling. `resolveFloEvent` in `service.ts` caches that answer. For Flo tournaments:
+
+- The numeric redirect id is used for the public `/events/<id>/...` pages.
+- Flo data comes from `https://www.flowrestling.org/api/flowrestling/event-hub/...`.
+- Info/entries are parsed from server-rendered HTML/RSC (`participants`, `brackets` pages).
+- Results and brackets come from `brackets-compact/<bracketId>`.
+- Live mats come from `mat-center/areas`.
+- Flo team scores currently return `[]`.
+- The old `prod-web-api.flowrestling.org` endpoint used by `opentw-api` is broken for current events; do not switch back to it.
+
+### TrackWrestling
+
+- Uses a per-tournament viewer session cookie via `VerifyPassword.jsp`.
+- Requests are spaced 500 ms; Flo requests 150 ms.
+- Search is free-text plus `state`, `start`, `end`, `team`, `firstName`, `lastName`; date inputs are converted to `MM/DD/YYYY`.
+- Search returns only the first TrackWrestling page (~31 events); no pagination yet.
+- Most current events in this region are now Flo, so the TrackWrestling HTML path is less exercised.
+
+### Caching
+
+`src/lib/opentw/cache.ts` uses an isolate memory map plus `caches.default`. TTLs are per reader. A first large Flo `/results` call can take 10–20 seconds because it fetches every weight's compact bracket; later calls are cached.
+
+## PWA / push
+
+- `public/sw.js` is hand-written. It precaches the shell, uses network-first for navigations/API, cache-first for hashed assets, and handles `push` + `notificationclick`.
+- `registerServiceWorker` handles the case where the `load` event already fired.
+- iOS push requires the PWA to be installed (iOS 16.4+). Do not assume browser-only push works there.
+- Push sending uses `@block65/webcrypto-web-push`; VAPID keys are in `.dev.vars` locally and Worker env/secret remotely.
+- `/api/config` exposes the public VAPID key.
+- A real end-to-end push on a physical device has **not** been verified yet.
+- If you change `public/sw.js`, consider bumping `SHELL_CACHE`/`ASSET_CACHE` versions.
+
+## D1 schema
+
+Migrations:
+
+- `0001_init.sql`: households, favorites, watch_teams, push_subscriptions, discovered_events, wrestler_state, notifications
+- `0002_watch_wrestlers.sql`: watch_wrestlers
+- `0003_watch_wrestler_division.sql`: `gender`, `level`, `weight` columns
+
+Important tables:
+
+- `favorites`: event-specific followed wrestlers, copied from the browser
+- `watch_wrestlers`: name/team + girls/boys + school level + approximate weight
+- `discovered_events`: events found for watch teams/wrestlers
+- `wrestler_state`: previous next/last values per household/person/event, used to detect changes
+- `notifications`: dedupe keys so the same alert is not sent twice
+
+There is no auth. Anyone with a valid household key can read/write that household's server state. The key is high-entropy and generated in the browser; keep it private.
+
+## Testing and validation
+
+Minimum before shipping:
+
+```bash
+npm run typecheck
+npx biome check src scripts
+npm run build
+```
+
+Live smoke (hits the real sources):
+
+```bash
+npx tsx scripts/smoke-api.ts
+```
+
+Manual production checks:
+
+- `/`, `/search`, `/settings`, a completed event, a live event
+- Follow a wrestler, reload, confirm dashboard persistence
+- Open Live on a running event and confirm mat/on-deck status
+- Settings → Run scan now → dashboard **Found by watch teams**
+- PWA install + `/api/config` VAPID key
+
+When debugging, check the dev server output for SSR errors and hydration warnings. Common past issues:
+- random values at module scope → 500 on every SSR route
+- `useSyncExternalStore` selectors returning new arrays → infinite loop
+- missing `useEffect` guard for `Notification.permission` / `isStandalone()` → hydration mismatch
+- forgetting to add a new D1 column to both insert and select SQL
+
+## Known gaps / ranked TODO
+
+1. Connect GitHub to Cloudflare Workers Builds (dashboard-only; API token lacked scope).
+2. Verify real Web Push delivery on an installed iPhone/Android PWA.
+3. Confirm Lydia's first released high-school girls entry; adjust weight window if needed.
+4. Add search pagination (TrackWrestling first page only).
+5. Implement Flo team scores and the stats routes from `opentw-api`.
+6. Add a graphical Flo bracket view.
+7. Add parser fixtures/unit tests; current smoke test is live and brittle by nature.
+8. Add a safe admin path to prune stale households/test data from D1.
+9. Consider custom domain / Cloudflare Access if the app should be private.
+
+## Guardrails
+
+- Do not delete D1 rows for unknown households; only remove test data under keys you created.
+- Do not commit `.dev.vars`, `.wrangler`, `dist`, or anything containing VAPID private material.
+- Run remote migrations before deploying code that reads new columns.
+- Keep the response contract `{ ok, data, error }` and the `opentw-api` shape where practical.
+- Preserve the local-first behavior: the app must still work if D1/API is unavailable.
+- Use tabs/double quotes (Biome) and keep `noUnusedLocals` happy.
+
+## Pickup checklist
+
+1. `git status` should be clean; `git log -1` should match the live deploy.
+2. `npm run typecheck && npx biome check src scripts && npm run build`.
+3. Confirm Cloudflare Worker `gurlpwr` is on the latest version.
+4. Check remote D1 migrations are applied (`wrangler d1 migrations list gurlpwr --remote`).
+5. Connect Workers Builds if it is still missing.
+6. Open the app, run a scan, and verify the watchlist still shows Lydia and Kodi with girls/high-school/middle-school hints.
+7. If Lydia has appeared, verify her event and consider a one-time push test.

@@ -16,6 +16,18 @@ Follow a wrestler from a tournament entry list, then see their next opponent, ma
 
 The original `vehbiu/opentw-api` is Python (Sanic + BeautifulSoup). Its data contract is the starting point here, but the readers are reimplemented in TypeScript so there is no Python runtime in the deployment.
 
+For the detailed contributor/agent handoff, current cloud state, matching rules, and known gaps, see [`AGENTS.md`](./AGENTS.md).
+
+## Current deployment
+
+- **App:** https://gurlpwr.curtislamasters.workers.dev
+- **Repo:** https://github.com/bangsmackpow/gurlpwr
+- **Worker / D1:** both named `gurlpwr` on the Curtislamasters Cloudflare account
+- **Migrations:** `0001`–`0003` applied locally and remotely
+- **Cron:** `*/10 * * * *` for active events, `0 */6 * * *` for discovery
+- **Push:** VAPID private key is set as a Worker secret; real device delivery still needs verification
+- **CI/CD:** the repo is pushed and manually deployed; **Workers Builds still needs the one-time dashboard connection** described below
+
 ## What works
 
 - Search TrackWrestling events by name, team, state, or date
@@ -35,7 +47,7 @@ The app seeds these on first run, and they can be edited in Settings:
 - Teams: **Creston Panthers (IA)**, **Creston (IA)**, and **Southwest Valley (IA)**
 - Watch wrestlers: **Lydia Williams (Creston Panthers, girls high school, ~170 lb)** and **Kodi LaMasters (Southwest Valley, girls middle school)**
 
-The scanner looks for those names in released entry lists even before they appear in a followed event, and uses the gender/level/weight hints to avoid matching the wrong division.
+The scanner looks for those names in released entry lists even before they appear in a followed event, and uses the gender/level/weight hints to avoid matching the wrong division. Existing devices get the latest rules automatically through a small watchlist-version migration in the browser store.
 
 ## Local development
 
@@ -81,6 +93,39 @@ npx wrangler secret put VAPID_PRIVATE_KEY
 - `*/10 * * * *` — scan followed/active events for mat and result changes
 - `0 */6 * * *` — discover new events for watch teams
 
+Migrations live in `migrations/`:
+
+- `0001_init.sql` — households, favorites, watch teams, push subscriptions, discovered events, wrestler state, notifications
+- `0002_watch_wrestlers.sql` — name/team watch rules
+- `0003_watch_wrestler_division.sql` — gender, school level, and approximate weight on watch rules
+
+Apply every new migration locally and remotely:
+
+```bash
+npm run db:migrate:local
+npm run db:migrate:remote
+```
+
+## Verify a change
+
+```bash
+npm run typecheck
+npx biome check src scripts
+npm run build
+npx tsx scripts/smoke-api.ts
+```
+
+For the UI, start `npm run dev` or run `npm run preview` against the production build. The dev server prints the actual port if 3000 is busy.
+
+Manual checks after a deploy:
+
+1. Open `/`, `/search`, and a completed event.
+2. Follow a wrestler from **Entries**.
+3. Reload the dashboard and confirm the card still appears.
+4. Open **Settings**, confirm the watch teams/rules, and tap **Run scan now**.
+5. On a live event, open **Live** and confirm mat assignments show **on deck** / **on the mat**.
+6. Install the PWA, enable push, and verify `/api/config` returns a VAPID key.
+
 ## Deploy
 
 ```bash
@@ -92,6 +137,8 @@ The app deploys to `https://gurlpwr.<account>.workers.dev`. Custom domains can b
 
 ### CI/CD with Workers Builds
 
+**Status:** not connected yet. The GitHub repo and Worker exist, but the available Wrangler token did not have Workers Builds API scope, so the GitHub integration must be connected once in the dashboard.
+
 The intended flow is **OpenCode → GitHub → Cloudflare Workers Builds**:
 
 1. Push the repository to GitHub.
@@ -100,10 +147,10 @@ The intended flow is **OpenCode → GitHub → Cloudflare Workers Builds**:
 4. Set:
    - **Build command:** `npm run build`
    - **Deploy command:** `npx wrangler deploy`
-5. Add `VAPID_PRIVATE_KEY` as a Worker secret (Builds does not need it at build time; the runtime does).
+5. Confirm `VAPID_PRIVATE_KEY` is available as a Worker secret (it is already set; Builds does not need it at build time).
 6. Push to `main`. Workers Builds creates a preview for other branches and deploys `main`.
 
-The D1 binding and cron triggers are already in `wrangler.jsonc`. Remote migrations are not run by the build; apply them once with `npm run db:migrate:remote`, and again whenever a migration is added.
+The D1 binding and cron triggers are already in `wrangler.jsonc`. Remote migrations are not run by the build; run `npm run db:migrate:remote` before deploying code that depends on a new migration.
 
 ## API
 
@@ -150,6 +197,16 @@ Both sites change markup without warning. The failure mode is usually a quiet em
 npx tsx scripts/smoke-api.ts
 ```
 
+## How discovery and matching work
+
+- A favorite is event-specific: the wrestler is linked to one tournament entry.
+- A watch wrestler is name/team plus optional **gender**, **school level**, and **approximate weight**. It can find a wrestler before an event is followed.
+- Team matching is deliberately fuzzy: `Creston` matches `Creston Panthers`, and `Southwest Valley` matches `Southwest Valley Middle School`.
+- Gender/level matching uses the event name plus the participant's division. A girls high-school rule will not match a boys event or a middle-school event.
+- Weight matching accepts entries within roughly 12 lb of the target (Lydia is seeded at ~170).
+- Discovery stores matched events in D1 and shows them under **Found by watch teams** on the dashboard.
+- Cron compares the previous `wrestler_state` to the current next opponent/result and sends notifications for on-deck, wrestling, next opponent, result, and bracket release. A first discovery for a watch-only wrestler sends one “found at…” notification.
+
 ## Project layout
 
 ```
@@ -175,9 +232,25 @@ public/              manifest, service worker, icons
 - The household sync is best-effort; if the server is unavailable the app still works locally.
 - Clearing local data removes favorites and the key from that browser. Data already synced under the old key remains in D1 until removed.
 
-## Limits
+## Limits and known gaps
 
 - No accounts or multi-user auth. This is designed for one household.
 - TrackWrestling does not provide a global wrestler schedule; discovery works by scanning tournament entries for watch teams and watch-wrestler names.
+- Search results are capped by TrackWrestling's first page (typically ~31 events); there is no pagination yet.
 - FloWrestling event pages are the source of truth for handed-over tournaments. If Flo has no page for an event, the API returns 404.
-- Web Push on iOS requires the PWA to be installed and iOS 16.4+.
+- Most live events encountered in testing were FloWrestling; the TrackWrestling HTML path is ported but less exercised.
+- Flo team scores currently return an empty list. The stats endpoints from `opentw-api` are not implemented.
+- TrackWrestling brackets render as a sandboxed HTML iframe; Flo brackets render as a round-by-round list, not a graphical bracket.
+- Web Push on iOS requires the PWA to be installed and iOS 16.4+. Real push delivery has not been verified on a physical device yet.
+- Lydia Williams has not appeared in a released Creston entry list yet; the watch rule waits for entries to publish.
+- `watchlistVersion` migrations only add/update the built-in rules; they do not overwrite custom rules the user added later.
+
+## Next likely work
+
+1. Connect the GitHub repo to Cloudflare Workers Builds (the only missing CI/CD step).
+2. Verify the first real Web Push notification on an installed iPhone/Android PWA.
+3. Confirm Lydia's first released high-school girls entry and tune her weight window if needed.
+4. Add search pagination and Flo team scores.
+5. Add a graphical Flo bracket view.
+6. Add parser fixtures/unit tests so markup changes fail loudly without hitting the live sites.
+7. Add a safe way to prune stale households/test data from D1.
