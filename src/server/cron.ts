@@ -115,7 +115,10 @@ const FINISHED_EVENT_INTERVAL = 6 * 60 * 60 * 1000;
  * they are always checked; a finished event is stable for hours, and rebuilding
  * its bundle every ten minutes is pure cost.
  */
-function eventCheckInterval(event: EventRef): number {
+function eventCheckInterval(event: {
+	startDate: string | null;
+	endDate: string | null;
+}): number {
 	const start = event.startDate ?? event.endDate ?? "";
 	const end = event.endDate ?? event.startDate ?? "";
 	if (!start && !end) return 0;
@@ -128,9 +131,10 @@ function eventCheckInterval(event: EventRef): number {
 async function shouldSkipEvent(
 	keyHash: string,
 	key: string,
-	event: EventRef,
+	startDate: string | null,
+	endDate: string | null,
 ): Promise<boolean> {
-	const interval = eventCheckInterval(event);
+	const interval = eventCheckInterval({ startDate, endDate });
 	if (interval === 0) return false;
 
 	const checkedAt = await loadEventCheck(keyHash, key);
@@ -386,6 +390,18 @@ export async function scanHousehold(
 					if (seen.has(key)) continue;
 					seen.add(key);
 					if (events.has(key)) continue;
+					// Skip entry lists we already read recently; the search itself is
+					// cheap, fetching every participant page is not.
+					if (
+						await shouldSkipEvent(
+							keyHash,
+							key,
+							event.start_date,
+							event.end_date,
+						)
+					) {
+						continue;
+					}
 
 					let participants: Participant[] = [];
 					try {
@@ -397,6 +413,8 @@ export async function scanHousehold(
 					} catch {
 						continue;
 					}
+					await saveEventCheck(keyHash, key);
+
 					const matched =
 						household.favorites.some((favorite) =>
 							participants.some((participant) =>
@@ -459,7 +477,9 @@ export async function scanHousehold(
 
 	for (const event of events.values()) {
 		const key = eventKey(event.type, event.id);
-		if (await shouldSkipEvent(keyHash, key, event)) continue;
+		if (await shouldSkipEvent(keyHash, key, event.startDate, event.endDate)) {
+			continue;
+		}
 
 		const directFavorites = household.favorites.filter(
 			(favorite) =>
