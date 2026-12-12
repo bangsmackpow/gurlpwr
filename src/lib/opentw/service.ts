@@ -23,6 +23,7 @@ import type {
 	TeamScore,
 	Tournament,
 	TournamentClass,
+	TournamentSearchPage,
 	TournamentTeam,
 	WeightClass,
 	WeightResults,
@@ -38,6 +39,7 @@ export interface SearchParams {
 	firstName?: string;
 	lastName?: string;
 	city?: string;
+	page?: number;
 }
 
 export function assertEventType(value: string): EventTypeAlias {
@@ -61,14 +63,98 @@ export function parseTournamentId(value: string): number {
 
 export async function searchTournaments(
 	params: SearchParams,
-): Promise<Tournament[]> {
+): Promise<TournamentSearchPage> {
 	return tw.searchTournaments(params);
+}
+
+/** Text query for Flo's event index: the free-text box first, then the team filter. */
+function floSearchTerm(params: SearchParams): string {
+	return (params.query ?? params.team ?? "").trim();
+}
+
+export async function searchFlowrestlingEvents(
+	term: string,
+): Promise<Tournament[]> {
+	return flo.searchEvents(term);
+}
+
+function searchDedupeKey(tournament: Tournament): string {
+	return [
+		tournament.start_date ?? "",
+		tournament.name
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, " ")
+			.trim(),
+	].join("|");
+}
+
+export interface CombinedSearchPage extends TournamentSearchPage {
+	/** How many of the returned events came from FloWrestling. */
+	floCount: number;
+	/** The Flo term that was used, if any. */
+	floTerm: string | null;
+}
+
+/**
+ * Search TrackWrestling and FloWrestling together.
+ *
+ * TrackWrestling supplies paging (`page`) and exact state/date filters. Flo's
+ * search has no such filters, so its 20 relevance-ranked hits are filtered
+ * locally against the requested state and date range, then merged in. Flo is
+ * only queried for the first page: its results are appended, not paged.
+ */
+export async function searchEverything(
+	params: SearchParams,
+): Promise<CombinedSearchPage> {
+	const term = floSearchTerm(params);
+	const includeFlo = term.length >= 2 && (params.page ?? 0) === 0;
+
+	const [twResult, floResult] = await Promise.all([
+		tw.searchTournaments(params),
+		includeFlo
+			? flo.searchEvents(term).catch(() => [] as Tournament[])
+			: Promise.resolve([] as Tournament[]),
+	]);
+
+	const state = params.state?.trim().toUpperCase() ?? "";
+	const from = params.startDate ?? "";
+	const to = params.endDate ?? "";
+
+	const seen = new Set(twResult.tournaments.map(searchDedupeKey));
+	const extra: Tournament[] = [];
+	for (const event of floResult) {
+		if (state && (event.venue_state ?? "").toUpperCase() !== state) continue;
+		const start = event.start_date ?? event.end_date ?? "";
+		if (from && start && start < from) continue;
+		if (to && start && start > to) continue;
+		const key = searchDedupeKey(event);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		extra.push(event);
+	}
+
+	const tournaments = [...twResult.tournaments, ...extra].sort((a, b) =>
+		(b.start_date ?? "").localeCompare(a.start_date ?? ""),
+	);
+
+	return {
+		tournaments,
+		page: twResult.page,
+		total: twResult.total === null ? null : twResult.total + extra.length,
+		hasMore: twResult.hasMore,
+		floCount: extra.length,
+		floTerm: includeFlo ? term : null,
+	};
 }
 
 export async function resolveFloEvent(
 	type: EventTypeAlias,
 	tournamentId: number,
 ): Promise<string | null> {
+	// A `flo` event is already a Flo event id; there is no TrackWrestling id to
+	// resolve, and asking TrackWrestling would 404 on the foreign id space.
+	if (type === "flo") return String(tournamentId);
+
 	return cached(`source:${type}:${tournamentId}`, 900, () =>
 		flowrestlingEventId(type, tournamentId),
 	);

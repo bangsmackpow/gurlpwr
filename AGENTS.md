@@ -81,10 +81,10 @@ src/
   server.ts                            Worker entry: fetch + scheduled
   lib/
     opentw/
-      service.ts                       source resolution + public API functions
+      service.ts                       source resolution + merged track/flo search
       trackwrestling.ts                TrackWrestling search/info/live/bracket readers
       details.ts                       TrackWrestling entries/results readers
-      flowrestling.ts                  Flo HTML/RSC + event-hub readers
+      flowrestling.ts                  Flo search/info/event-hub/bracket readers
       upstream.ts                      fetch, cookies, throttle, error mapping
       cache.ts                         isolate + Cache API TTL cache
       types.ts                         shared data shapes
@@ -169,12 +169,25 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 - Flo team scores currently return `[]`.
 - The old `prod-web-api.flowrestling.org` endpoint used by `opentw-api` is broken for current events; do not switch back to it.
 
+### FloWrestling event search
+
+- `searchEvents(term)` reads `https://www.flowrestling.org/search?q=<term>&tab=events` **with `RSC: 1`** (see `fetchFloRsc`). The flight payload carries `"firstPage":{"kind","items","total"}` as plain JSON, which `jsonValueAfter` parses; the HTML copy is escaped and harder.
+- Each hit carries date, `venueName/city/region`, `genders` (`female`/`male`) and `levels` (`Varsity`, …). `searchEvents` maps these to `Tournament.gender` (`girls`/`boys`) and `Tournament.level` (`high school`/`middle school`). These are much better hints than guessing from an event name.
+- Flo search is **relevance-ranked and capped at 20 hits per term**, and it ignores `page`/state/date parameters. There is no server-side paging to expose.
+- Flo-only events get the synthetic `flo` event type. `resolveFloEvent("flo", id)` returns the id and never calls TrackWrestling (Flo and TrackWrestling ids are different namespaces).
+- `searchEverything()` merges both indexes: TrackWrestling supplies paging, Flo contributes page 0 only. Flo hits are filtered by the requested state/date and deduped against TrackWrestling by normalized `name + start_date`.
+- Flo search doubles as the dual-meet index: `Creston @ Glenwood`, `Glenwood/Creston/St. Albert`, etc. only exist on Flo.
+- Flo **dual/meet pages expose no bracket or results payload** (the page is client-rendered), so `getResults`/`getBrackets` return empty for them. Entry lists (`participants`) do work — that is how a Flo dual surfaces its lineup.
+
 ### TrackWrestling
 
 - Uses a per-tournament viewer session cookie via `VerifyPassword.jsp`.
 - Requests are spaced 500 ms; Flo requests 150 ms.
 - Search is free-text plus `state`, `start`, `end`, `team`, `firstName`, `lastName`; date inputs are converted to `MM/DD/YYYY`.
-- Search returns only the first TrackWrestling page (~31 events); no pagination yet.
+- Search results are paged with `tournamentIndex` (30 events/page). `GET /api/tournaments` accepts `page` and returns `meta: { page, total, hasMore }`; the search screen appends pages with **Load 30 more**.
+- A TrackWrestling page renders 31 rows while counting 30 — the last row repeats as the next page's first row, so `searchTournaments` drops it. Keep the client-side dedupe in `search.tsx` as a safety net.
+- `hasMore` comes from the `.dgNext` arrow, not the `n of total` text (the total can be stale).
+- Watch-team discovery in `cron.ts` pages up to `DISCOVERY_PAGE_LIMIT` (3) results pages per team.
 - Most current events in this region are now Flo, so the TrackWrestling HTML path is less exercised.
 
 ### Caching
@@ -203,7 +216,7 @@ Important tables:
 
 - `favorites`: event-specific followed wrestlers, copied from the browser
 - `watch_wrestlers`: name/team + girls/boys + school level + approximate weight
-- `discovered_events`: events found for watch teams/wrestlers
+- `discovered_events`: events found for watch teams/wrestlers. `tournament_type` may be `flo`, in which case `tournament_id` is the **FloWrestling** event id.
 - `wrestler_state`: previous next/last values per household/person/event, used to detect changes
 - `notifications`: dedupe keys so the same alert is not sent twice
 
@@ -244,12 +257,13 @@ When debugging, check the dev server output for SSR errors and hydration warning
 1. Connect GitHub to Cloudflare Workers Builds (dashboard-only; API token lacked scope).
 2. Verify real Web Push delivery on an installed iPhone/Android PWA.
 3. Confirm Lydia's first released high-school girls entry; adjust weight window if needed.
-4. Add search pagination (TrackWrestling first page only).
-5. Implement Flo team scores and the stats routes from `opentw-api`.
-6. Add a graphical Flo bracket view.
-7. Add parser fixtures/unit tests; current smoke test is live and brittle by nature.
-8. Add a safe admin path to prune stale households/test data from D1.
-9. Consider custom domain / Cloudflare Access if the app should be private.
+4. Consider raising `DISCOVERY_PAGE_LIMIT`, or paging search past 3 pages, if broad team searches still miss events.
+5. Parse Flo dual/meet results: `/events/<id>/results` is client-rendered, so dual lineups show entries but no match results.
+6. Implement Flo team scores and the stats routes from `opentw-api`.
+7. Add a graphical Flo bracket view.
+8. Add parser fixtures/unit tests; current smoke test is live and brittle by nature.
+9. Add a safe admin path to prune stale households/test data from D1.
+10. Consider custom domain / Cloudflare Access if the app should be private.
 
 ## Guardrails
 

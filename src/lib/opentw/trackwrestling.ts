@@ -23,6 +23,7 @@ import type {
 	Team,
 	TeamScore,
 	Tournament,
+	TournamentSearchPage,
 	Wrestler,
 } from "./types";
 import { fetchTrackWrestling } from "./upstream";
@@ -49,7 +50,11 @@ interface SearchOptions {
 	firstName?: string;
 	lastName?: string;
 	city?: string;
+	/** Zero-based TrackWrestling `tournamentIndex`; each page holds 30 events. */
+	page?: number;
 }
+
+const SEARCH_TTL = 300;
 
 function textWithBreaks(element: Cheerio<Element>): string {
 	const clone = element.clone();
@@ -99,8 +104,7 @@ function determineEventType(value: string): number {
 	return 1;
 }
 
-function parseTournamentRows(html: string): Tournament[] {
-	const $ = cheerio.load(html);
+function parseTournamentRows($: CheerioAPI): Tournament[] {
 	const tournaments: Tournament[] = [];
 
 	$(".tournament-ul > li").each((_, element) => {
@@ -175,23 +179,74 @@ function twDate(value: string | undefined): string {
 	return match ? `${match[2]}/${match[3]}/${match[1]}` : value;
 }
 
+/**
+ * TrackWrestling renders `<span>1 - 30 of 5650</span>` plus arrow buttons inside
+ * `.dataGridNextPrev`. The right arrow (`.dgNext`) is only rendered while more
+ * pages exist, which is more reliable than the total, since the total is stale.
+ */
+function parsePager($: CheerioAPI): { total: number | null; hasMore: boolean } {
+	const pager = $(".dataGridNextPrev").first();
+	if (!pager.length) return { total: null, hasMore: false };
+
+	const text = pager.text().replace(/\s+/g, " ").trim();
+	const match = /(\d+)\s*-\s*(\d+)\s+of\s+(\d+)/.exec(text);
+	const total = match ? Number.parseInt(match[3], 10) : Number.NaN;
+
+	return {
+		total: Number.isFinite(total) ? total : null,
+		hasMore: pager.find(".dgNext").length > 0,
+	};
+}
+
 export async function searchTournaments(
 	options: SearchOptions = {},
-): Promise<Tournament[]> {
-	const html = await fetchTrackWrestling("Login.jsp", {
-		tName: options.query ?? "",
-		state: options.state ?? "",
-		sDate: twDate(options.startDate),
-		eDate: twDate(options.endDate),
-		lastName: options.lastName ?? "",
-		firstName: options.firstName ?? "",
-		teamName: options.team ?? "",
-		city: options.city ?? "",
-		sfvString: "",
-		gbId: "",
-		camps: "false",
+): Promise<TournamentSearchPage> {
+	const page = Math.max(0, Math.trunc(options.page ?? 0));
+	const key = `tw:search:${page}:${JSON.stringify([
+		options.query ?? "",
+		options.team ?? "",
+		options.state ?? "",
+		options.startDate ?? "",
+		options.endDate ?? "",
+		options.firstName ?? "",
+		options.lastName ?? "",
+		options.city ?? "",
+	])}`;
+
+	return cached(key, SEARCH_TTL, async () => {
+		const html = await fetchTrackWrestling("Login.jsp", {
+			tName: options.query ?? "",
+			state: options.state ?? "",
+			sDate: twDate(options.startDate),
+			eDate: twDate(options.endDate),
+			lastName: options.lastName ?? "",
+			firstName: options.firstName ?? "",
+			teamName: options.team ?? "",
+			city: options.city ?? "",
+			sfvString: "",
+			gbId: "",
+			camps: "false",
+			// `withCommonParams` drops empty values, so page 0 omits the parameter
+			// exactly like the plain TrackWrestling search form.
+			tournamentIndex: page > 0 ? page : "",
+		});
+
+		const $ = cheerio.load(html);
+		const { total, hasMore } = parsePager($);
+		const tournaments = parseTournamentRows($);
+
+		// TrackWrestling shows 31 rows per page but counts 30: the last row is
+		// repeated as the first row of the next page. Drop it here so API pages
+		// never overlap.
+		if (hasMore && tournaments.length > 1) tournaments.pop();
+
+		return {
+			tournaments,
+			page,
+			total,
+			hasMore,
+		};
 	});
-	return parseTournamentRows(html);
 }
 
 function parseTournamentInfo(

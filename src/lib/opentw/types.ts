@@ -5,7 +5,9 @@ export type EventTypeAlias =
 	| "open"
 	| "team"
 	| "freestyle"
-	| "season";
+	| "season"
+	/** FloWrestling-native event that has no TrackWrestling tournament id. */
+	| "flo";
 
 export type DataSource = "trackwrestling" | "flowrestling";
 
@@ -29,6 +31,32 @@ export interface Tournament {
 	source: DataSource;
 	flowrestling_event_id: string | null;
 	flowrestling_url: string | null;
+	/**
+	 * Division hints. FloWrestling search exposes these directly, which is far
+	 * more reliable than guessing from an event name.
+	 */
+	gender?: "girls" | "boys" | null;
+	level?: "high school" | "middle school" | null;
+}
+
+/**
+ * TrackWrestling pages its search with `tournamentIndex` and 30 events per page.
+ * `total` comes from the "1 - 30 of 5650" pager text and can be stale.
+ */
+export interface TournamentSearchPage {
+	tournaments: Tournament[];
+	page: number;
+	total: number | null;
+	hasMore: boolean;
+}
+
+export interface TournamentSearchMeta {
+	page: number;
+	total: number | null;
+	hasMore: boolean;
+	/** Events contributed by the FloWrestling search on this page. */
+	floCount?: number;
+	floTerm?: string | null;
 }
 
 export interface Team {

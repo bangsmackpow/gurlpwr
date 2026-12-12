@@ -37,7 +37,14 @@ export function eventTypeLabel(type: string): string {
 	if (type === "team") return "Team";
 	if (type === "freestyle") return "Freestyle";
 	if (type === "season") return "Season";
+	if (type === "flo") return "Flo";
 	return type;
+}
+
+/** Structured division hint ("girls · high school") when the source provides one. */
+export function divisionLabel(tournament: Tournament): string | null {
+	const parts = [tournament.gender, tournament.level].filter(Boolean);
+	return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export function matchOutcome(

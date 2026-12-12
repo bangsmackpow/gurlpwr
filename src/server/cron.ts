@@ -8,10 +8,15 @@ import {
 	getTournamentMatches,
 	getTournamentParticipants,
 	getTournamentResults,
+	searchFlowrestlingEvents,
 	searchTournaments,
 } from "#/lib/opentw/service";
 import { teamsMatch } from "#/lib/opentw/text";
-import type { EventTypeAlias, Participant } from "#/lib/opentw/types";
+import type {
+	EventTypeAlias,
+	Participant,
+	Tournament,
+} from "#/lib/opentw/types";
 import { opponentLabel, summarizeWrestler } from "#/lib/summary";
 import type { FavoriteRow } from "./db";
 import {
@@ -31,6 +36,68 @@ interface EventRef {
 	name: string;
 	startDate: string | null;
 	endDate: string | null;
+	/** Structured division hints (FloWrestling supplies these). */
+	gender?: string | null;
+	level?: string | null;
+}
+
+/** Watch-team discovery pages through at most this many results pages. */
+const DISCOVERY_PAGE_LIMIT = 3;
+
+function discoveryNameKey(name: string, startDate: string | null): string {
+	return `${startDate ?? ""}|${name
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim()}`;
+}
+
+/**
+ * Candidate events for a watched team from both indexes.
+ *
+ * TrackWrestling filters by team/state/date server-side. Flo has no such
+ * filters, so its 20 relevance-ranked hits are narrowed to the team's state here
+ * and any meet already found on TrackWrestling is skipped.
+ */
+async function discoveryCandidates(
+	teamName: string,
+	state: string | null,
+): Promise<Tournament[]> {
+	const candidates: Tournament[] = [];
+	const names = new Set<string>();
+
+	for (let page = 0; page < DISCOVERY_PAGE_LIMIT; page += 1) {
+		const found = await searchTournaments({
+			team: teamName,
+			state: state ?? undefined,
+			startDate: addDaysIso(-3),
+			endDate: addDaysIso(21),
+			page,
+		});
+		for (const event of found.tournaments) {
+			candidates.push(event);
+			names.add(discoveryNameKey(event.name, event.start_date));
+		}
+		if (!found.hasMore) break;
+	}
+
+	const wantedState = state?.toUpperCase() ?? "";
+	const floEvents = await searchFlowrestlingEvents(teamName).catch(
+		() => [] as Tournament[],
+	);
+	for (const event of floEvents) {
+		if (
+			wantedState &&
+			(event.venue_state ?? "").toUpperCase() !== wantedState
+		) {
+			continue;
+		}
+		const key = discoveryNameKey(event.name, event.start_date);
+		if (names.has(key)) continue;
+		names.add(key);
+		candidates.push(event);
+	}
+
+	return candidates;
 }
 
 function eventKey(type: string, id: number | string): string {
@@ -226,15 +293,13 @@ export async function scanHousehold(
 	if (discovery) {
 		for (const team of household.watchTeams) {
 			try {
-				const found = await searchTournaments({
-					team: team.name,
-					state: team.state ?? undefined,
-					startDate: addDaysIso(-3),
-					endDate: addDaysIso(21),
-				});
-				for (const event of found) {
+				const candidates = await discoveryCandidates(team.name, team.state);
+				const seen = new Set<string>();
+				for (const event of candidates) {
 					if (!isInWindow(event.start_date, event.end_date)) continue;
 					const key = eventKey(event.event_type, event.id);
+					if (seen.has(key)) continue;
+					seen.add(key);
 					if (events.has(key)) continue;
 
 					let participants: Participant[] = [];
@@ -269,6 +334,8 @@ export async function scanHousehold(
 						name: event.name,
 						startDate: event.start_date,
 						endDate: event.end_date,
+						gender: event.gender,
+						level: event.level,
 					});
 					await upsertDiscoveredEvent(keyHash, {
 						eventKey: key,
@@ -370,8 +437,8 @@ export async function scanHousehold(
 					wrestler.team,
 					undefined,
 					{
-						gender: wrestler.gender,
-						level: wrestler.level,
+						gender: wrestler.gender ?? event.gender ?? null,
+						level: wrestler.level ?? event.level ?? null,
 						weight: wrestler.weight,
 						eventName: event.name,
 					},
@@ -406,8 +473,8 @@ export async function scanHousehold(
 						candidate.wrestlerId,
 						candidate.watchOnly
 							? {
-									gender: candidate.gender,
-									level: candidate.level,
+									gender: candidate.gender ?? event.gender ?? null,
+									level: candidate.level ?? event.level ?? null,
 									weight: candidate.weightTarget,
 									eventName: event.name,
 								}

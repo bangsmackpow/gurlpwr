@@ -2,10 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { CalendarDays, MapPin } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
 import { Card, CardContent } from "#/components/ui/card";
-import { eventDateLabel, eventTypeLabel } from "#/lib/format";
+import { divisionLabel, eventDateLabel, eventTypeLabel } from "#/lib/format";
 import type { Tournament } from "#/lib/opentw/types";
 
 export function EventCard({ tournament }: { tournament: Tournament }) {
+	const division = divisionLabel(tournament);
+
 	return (
 		<Link
 			to="/tournaments/$type/$id"
@@ -38,6 +40,11 @@ export function EventCard({ tournament }: { tournament: Tournament }) {
 								{eventTypeLabel(tournament.event_type)}
 							</Badge>
 						</div>
+						{division ? (
+							<p className="mt-1 text-xs font-medium capitalize text-primary/80">
+								{division}
+							</p>
+						) : null}
 						<p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
 							<CalendarDays className="size-3.5" />
 							{eventDateLabel(tournament)}

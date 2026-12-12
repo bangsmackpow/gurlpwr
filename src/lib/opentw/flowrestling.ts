@@ -24,7 +24,12 @@ import type {
 	WeightResults,
 	Wrestler,
 } from "./types";
-import { fetchFloHtml, fetchFloJson, flowrestlingEventUrl } from "./upstream";
+import {
+	fetchFloHtml,
+	fetchFloJson,
+	fetchFloRsc,
+	flowrestlingEventUrl,
+} from "./upstream";
 
 interface FloHeader {
 	eventId?: string;
@@ -93,6 +98,121 @@ interface CompactBracket {
 interface BracketIndex {
 	divisions: Division[];
 	weights: BracketWeight[];
+}
+
+/** One row of Flo's `/search?q=…&tab=events` RSC payload. */
+interface FloSearchItem {
+	entityType?: string;
+	id?: string;
+	title?: string;
+	url?: string;
+	event?: {
+		startDate?: string;
+		endDate?: string;
+		timeZone?: string;
+		status?: string;
+		venueName?: string | null;
+		city?: string | null;
+		region?: string | null;
+		genders?: string[] | null;
+		levels?: string[] | null;
+		isSeasonTournament?: boolean;
+	} | null;
+}
+
+interface FloSearchPage {
+	kind?: string;
+	total?: number;
+	items?: FloSearchItem[];
+}
+
+const FLO_LEVEL_PATTERNS: [RegExp, "high school" | "middle school"][] = [
+	[/middle school|junior high|\bjh\b|\bms\b/i, "middle school"],
+	[/varsity|junior varsity|\bjv\b|high school|\bhs\b/i, "high school"],
+];
+
+function floGender(
+	genders: string[] | null | undefined,
+): "girls" | "boys" | null {
+	const values = (genders ?? []).map((value) => value.toLowerCase());
+	if (values.includes("female")) return "girls";
+	if (values.includes("male")) return "boys";
+	return null;
+}
+
+function floLevel(
+	levels: string[] | null | undefined,
+): "high school" | "middle school" | null {
+	for (const level of levels ?? []) {
+		for (const [pattern, mapped] of FLO_LEVEL_PATTERNS) {
+			if (pattern.test(level)) return mapped;
+		}
+	}
+	return null;
+}
+
+function floSearchTournament(item: FloSearchItem): Tournament | null {
+	const event = item.event;
+	if (!event) return null;
+
+	const idMatch = /\/events\/(\d+)\//.exec(item.url ?? "");
+	if (!idMatch) return null;
+	const id = Number.parseInt(idMatch[1], 10);
+	if (!Number.isFinite(id) || id <= 0) return null;
+
+	const name = item.title?.trim();
+	if (!name) return null;
+
+	return {
+		id,
+		name,
+		event_type: "flo",
+		start_date: localDate(event.startDate, event.timeZone),
+		end_date: localDate(event.endDate, event.timeZone),
+		venue_name: event.venueName ?? null,
+		venue_street: null,
+		venue_city: event.city ?? null,
+		venue_state: event.region ?? null,
+		venue_zip: null,
+		logo_url: null,
+		event_flyer_url: null,
+		website_url: null,
+		registration_url: null,
+		source: "flowrestling",
+		flowrestling_event_id: String(id),
+		flowrestling_url: flowrestlingEventUrl(String(id)),
+		gender: floGender(event.genders),
+		level: floLevel(event.levels),
+	};
+}
+
+/**
+ * Flo indexes the events TrackWrestling never sees — duals, tri-meets, and
+ * everything else hosted on Flo. The search page renders 20 events per term and
+ * carries venue, state, date, gender, and level metadata in its RSC payload.
+ */
+export async function searchEvents(term: string): Promise<Tournament[]> {
+	const query = term.trim();
+	if (query.length < 2) return [];
+
+	const key = `flo:search:${query.toLowerCase()}`;
+	return cached(key, 300, async () => {
+		const rsc = await fetchFloRsc(
+			`/search?q=${encodeURIComponent(query)}&tab=events`,
+		);
+		const page = (jsonValueAfter(rsc, "firstPage") ?? {}) as FloSearchPage;
+		const items = Array.isArray(page.items) ? page.items : [];
+
+		const seen = new Set<number>();
+		const events: Tournament[] = [];
+		for (const item of items) {
+			const tournament = floSearchTournament(item);
+			if (!tournament || seen.has(tournament.id)) continue;
+			seen.add(tournament.id);
+			events.push(tournament);
+		}
+		return events;
+	});
 }
 
 function decodeJsString(raw: string): string {
@@ -725,7 +845,16 @@ export async function getResults(eventId: string): Promise<WeightResults[]> {
 		);
 		const brackets = await Promise.all(
 			weights.map((weight) =>
-				getCompactBracket(eventId, String(weight.weight_id)),
+				getCompactBracket(eventId, String(weight.weight_id)).catch(
+					(error: unknown) => {
+						// Flo keeps stale bracket ids around. One missing weight must not
+						// blank out every other weight's results.
+						if (error instanceof UpstreamError && error.status === 404) {
+							return null;
+						}
+						throw error;
+					},
+				),
 			),
 		);
 
@@ -735,6 +864,9 @@ export async function getResults(eventId: string): Promise<WeightResults[]> {
 			const label = division
 				? `${division} - ${weight.weight_name}`
 				: weight.weight_name;
+			if (!compact) {
+				return { weight_class: label, placements: [], matches: [] };
+			}
 			const duals = compact.participantType === "team";
 			const matches = (compact.bouts ?? [])
 				.map((bout) => matchFromBout(compactBout(bout), label, duals))

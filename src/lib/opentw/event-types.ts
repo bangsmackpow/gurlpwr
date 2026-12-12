@@ -38,6 +38,17 @@ export const EVENT_TYPES: Record<EventTypeAlias, EventTypeDefinition> = {
 		alias: "season",
 		label: "Season",
 	},
+	/**
+	 * Not a TrackWrestling tournament type: FloWrestling-hosted events that never
+	 * had a TrackWrestling id. `resolveFloEvent` short-circuits before any
+	 * TrackWrestling request, so `path` is never used.
+	 */
+	flo: {
+		id: 0,
+		path: "",
+		alias: "flo",
+		label: "Flo",
+	},
 };
 
 export const EVENT_TYPE_LIST = Object.values(EVENT_TYPES);

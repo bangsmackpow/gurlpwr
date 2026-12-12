@@ -215,16 +215,16 @@ export async function fetchTrackWrestling(
 	return response.text();
 }
 
-export async function fetchFloHtml(path: string): Promise<string> {
+async function fetchFloPage(
+	path: string,
+	headers: Record<string, string>,
+): Promise<string> {
 	await throttle("flo");
 	const url = `https://www.flowrestling.org/${path.replace(/^\/+/, "")}`;
 	let response: Response;
 	try {
 		response = await fetch(url, {
-			headers: {
-				accept: "text/html,application/xhtml+xml",
-				"user-agent": USER_AGENT,
-			},
+			headers: { ...headers, "user-agent": USER_AGENT },
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT),
 		});
 	} catch (error) {
@@ -245,6 +245,24 @@ export async function fetchFloHtml(path: string): Promise<string> {
 		);
 	}
 	return response.text();
+}
+
+export function fetchFloHtml(path: string): Promise<string> {
+	return fetchFloPage(path, {
+		accept: "text/html,application/xhtml+xml",
+	});
+}
+
+/**
+ * Flo's Next.js pages stream a React Server Component payload. Requesting it
+ * directly returns plain flight text whose embedded JSON is easier to parse
+ * than the escaped copy inside the HTML document.
+ */
+export function fetchFloRsc(path: string): Promise<string> {
+	return fetchFloPage(path, {
+		accept: "text/x-component",
+		rsc: "1",
+	});
 }
 
 export async function fetchFloJson<T>(

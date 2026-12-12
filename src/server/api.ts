@@ -15,8 +15,9 @@ import {
 	getTournamentTeams,
 	getTournamentWeights,
 	parseTournamentId,
-	searchTournaments,
+	searchEverything,
 } from "#/lib/opentw/service";
+import type { TournamentSearchMeta } from "#/lib/opentw/types";
 import { scanHousehold } from "./cron";
 import {
 	deletePushSubscription,
@@ -41,8 +42,11 @@ function json(data: unknown, status = 200): Response {
 	});
 }
 
-function envelope(data: unknown, status = 200): Response {
-	return json({ ok: true, data }, status);
+function envelope(data: unknown, status = 200, meta?: unknown): Response {
+	return json(
+		meta === undefined ? { ok: true, data } : { ok: true, data, meta },
+		status,
+	);
 }
 
 function failure(error: unknown): Response {
@@ -193,18 +197,29 @@ export async function handleApi(
 
 		if (segments[0] === "tournaments") {
 			if (segments.length === 1) {
-				return envelope(
-					await searchTournaments({
-						query: queryValue(url, "query") ?? queryValue(url, "q"),
-						team: queryValue(url, "team"),
-						state: queryValue(url, "state"),
-						startDate: queryValue(url, "start"),
-						endDate: queryValue(url, "end"),
-						firstName: queryValue(url, "firstName"),
-						lastName: queryValue(url, "lastName"),
-						city: queryValue(url, "city"),
-					}),
-				);
+				const pageValue = queryValue(url, "page");
+				const page = pageValue ? Number.parseInt(pageValue, 10) : 0;
+				if (Number.isNaN(page) || page < 0) {
+					throw new ApiError("page must be a non-negative integer", 400);
+				}
+				const result = await searchEverything({
+					query: queryValue(url, "query") ?? queryValue(url, "q"),
+					team: queryValue(url, "team"),
+					state: queryValue(url, "state"),
+					startDate: queryValue(url, "start"),
+					endDate: queryValue(url, "end"),
+					firstName: queryValue(url, "firstName"),
+					lastName: queryValue(url, "lastName"),
+					city: queryValue(url, "city"),
+					page,
+				});
+				return envelope(result.tournaments, 200, {
+					page: result.page,
+					total: result.total,
+					hasMore: result.hasMore,
+					floCount: result.floCount,
+					floTerm: result.floTerm,
+				} satisfies TournamentSearchMeta);
 			}
 
 			const type = assertEventType(segments[1]);

@@ -1,14 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Search, SlidersHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ErrorState, PageTitle, SectionHeading } from "#/components/app-shell";
 import { EventCard } from "#/components/event-card";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { apiGet } from "#/lib/api-client";
-import type { Tournament } from "#/lib/opentw/types";
+import { apiGetWithMeta } from "#/lib/api-client";
+import type { Tournament, TournamentSearchMeta } from "#/lib/opentw/types";
 
 export const Route = createFileRoute("/search")({ component: SearchPage });
 
@@ -33,18 +33,39 @@ function SearchPage() {
 	const [filters, setFilters] = useState<SearchState>(emptySearch);
 	const [showFilters, setShowFilters] = useState(false);
 
-	const results = useQuery({
+	const results = useInfiniteQuery({
 		queryKey: ["search", filters],
-		queryFn: () =>
-			apiGet<Tournament[]>("/api/tournaments", {
+		initialPageParam: 0,
+		queryFn: ({ pageParam }) =>
+			apiGetWithMeta<Tournament[], TournamentSearchMeta>("/api/tournaments", {
 				query: filters.query || undefined,
 				team: filters.team || undefined,
 				state: filters.state || undefined,
 				start: filters.start || undefined,
 				end: filters.end || undefined,
+				page: pageParam,
 			}),
+		// TrackWrestling repeats one row between pages, so merge by identity.
+		getNextPageParam: (lastPage) =>
+			lastPage.meta?.hasMore ? (lastPage.meta.page ?? 0) + 1 : undefined,
 		staleTime: 60_000,
 	});
+
+	const events = useMemo(() => {
+		const seen = new Set<string>();
+		const merged: Tournament[] = [];
+		for (const page of results.data?.pages ?? []) {
+			for (const tournament of page.data) {
+				const key = `${tournament.event_type}:${tournament.id}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				merged.push(tournament);
+			}
+		}
+		return merged;
+	}, [results.data]);
+
+	const total = results.data?.pages[0]?.meta?.total ?? null;
 
 	const update = (key: keyof SearchState, value: string) => {
 		setForm((current) => ({ ...current, [key]: value }));
@@ -156,7 +177,13 @@ function SearchPage() {
 							? "Search results"
 							: "Recent and upcoming events"
 					}
-					meta={results.data ? `${results.data.length} events` : undefined}
+					meta={
+						events.length === 0
+							? undefined
+							: total && total > events.length
+								? `${events.length} of ${total} events`
+								: `${events.length} events`
+					}
 				/>
 
 				{results.isPending ? (
@@ -179,7 +206,7 @@ function SearchPage() {
 						}
 						retry={() => void results.refetch()}
 					/>
-				) : results.data.length === 0 ? (
+				) : events.length === 0 ? (
 					<div className="rounded-2xl border border-dashed border-border p-8 text-center">
 						<p className="font-display text-lg font-extrabold">
 							No events found
@@ -190,12 +217,30 @@ function SearchPage() {
 					</div>
 				) : (
 					<div className="space-y-3">
-						{results.data.map((tournament) => (
+						{events.map((tournament) => (
 							<EventCard
 								key={`${tournament.event_type}:${tournament.id}`}
 								tournament={tournament}
 							/>
 						))}
+
+						{results.hasNextPage ? (
+							<div className="pt-2">
+								<Button
+									type="button"
+									variant="outline"
+									className="w-full font-bold uppercase tracking-wider"
+									disabled={results.isFetchingNextPage}
+									onClick={() => void results.fetchNextPage()}
+								>
+									{results.isFetchingNextPage
+										? "Loading more events…"
+										: total
+											? `Load 30 more of ${total}`
+											: "Load 30 more events"}
+								</Button>
+							</div>
+						) : null}
 					</div>
 				)}
 			</div>

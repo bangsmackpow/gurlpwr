@@ -10,10 +10,16 @@ export class ApiClientError extends Error {
 	}
 }
 
-interface Envelope<T> {
+interface Envelope<T, M = unknown> {
 	ok: boolean;
 	data: T;
 	error?: string;
+	meta?: M;
+}
+
+export interface ApiResult<T, M = unknown> {
+	data: T;
+	meta: M | null;
 }
 
 function buildUrl(
@@ -31,7 +37,10 @@ function buildUrl(
 	return `${url.pathname}${url.search}`;
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+async function requestEnvelope<T, M = unknown>(
+	path: string,
+	init: RequestInit,
+): Promise<ApiResult<T, M>> {
 	const response = await fetch(path, {
 		...init,
 		headers: {
@@ -41,9 +50,9 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 		},
 	});
 
-	let body: Envelope<T>;
+	let body: Envelope<T, M>;
 	try {
-		body = (await response.json()) as Envelope<T>;
+		body = (await response.json()) as Envelope<T, M>;
 	} catch {
 		throw new ApiClientError(
 			`The server returned ${response.status} without JSON`,
@@ -58,7 +67,11 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 		);
 	}
 
-	return body.data;
+	return { data: body.data, meta: body.meta ?? null };
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+	return (await requestEnvelope<T>(path, init)).data;
 }
 
 export function apiGet<T>(
@@ -66,6 +79,13 @@ export function apiGet<T>(
 	params?: Record<string, string | number | undefined | null>,
 ): Promise<T> {
 	return request<T>(buildUrl(path, params), { method: "GET" });
+}
+
+export function apiGetWithMeta<T, M = unknown>(
+	path: string,
+	params?: Record<string, string | number | undefined | null>,
+): Promise<ApiResult<T, M>> {
+	return requestEnvelope<T, M>(buildUrl(path, params), { method: "GET" });
 }
 
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {
