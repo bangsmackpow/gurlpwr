@@ -152,7 +152,8 @@ function floLevel(
 	return null;
 }
 
-function floSearchTournament(item: FloSearchItem): Tournament | null {
+// Exported for fixture tests (scripts/parser-checks.mjs); not part of the public API.
+export function floSearchTournament(item: FloSearchItem): Tournament | null {
 	const event = item.event;
 	if (!event) return null;
 
@@ -580,7 +581,7 @@ export interface FloParticipantPage {
 	total: number | null;
 }
 
-function participantFromRecord(
+export function participantFromRecord(
 	record: FloParticipantRecord,
 ): Participant | null {
 	const first = record.firstName?.trim() || null;
@@ -1019,7 +1020,7 @@ function cardCompetitor(side: FloResultCard["competitor1"]): Competitor | null {
 	};
 }
 
-function matchFromCard(card: FloResultCard): MatchResult | null {
+export function matchFromCard(card: FloResultCard): MatchResult | null {
 	const first = cardCompetitor(card.competitor1);
 	const second = cardCompetitor(card.competitor2);
 	if (!first && !second) return null;

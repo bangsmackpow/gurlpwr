@@ -54,6 +54,7 @@ npx biome check --write src scripts
 npm run db:migrate:local
 npm run db:migrate:remote
 npx tsx scripts/smoke-api.ts
+npm run test:parsers             # fixture checks for the Flo readers (no network)
 node scripts/generate-icons.mjs  # or: npm run icons (also writes the notification badge)
 node scripts/pwa-check.mjs       # e2e PWA checks (needs `npm run build` + playwright chromium)
 node scripts/push-check.mjs      # e2e Web Push delivery check (same prerequisites)
@@ -232,6 +233,7 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 - Server-side delivery is verified end to end in Chromium (VAPID signing, payload encryption, FCM acceptance, notification rendered): `node scripts/push-check.mjs` after `npm run build`. It uses a persistent profile because an ephemeral context cannot register with the push service.
 - A real end-to-end push to a physical iPhone/Android PWA has **not** been verified; run **Send test** from the installed app to confirm that last hop.
 - Sharing uses `ShareSheet` (`src/components/share-sheet.tsx`): a `uqr` SVG rendered as a data URL (no `innerHTML`), the absolute link from `window.location.origin`, a copy button, and `navigator.share` when available. It appears on the event header and as **Share app** in Settings. The QR is verified to decode at its 224px render size.
+- `tests/parser-checks.test.ts` (via `npm run test:parsers`) asserts the Flo mappings against `tests/fixtures/flo.json`: search hit → event with gender/level, participant record → weight/grade/placement, dual card → winner/score/time, and the `total` that exposes the 100-row cap. Fixtures are trimmed live payloads; refresh them when a parser changes.
 - `scripts/pwa-check.mjs` drives a real Chromium end to end. `npm run build` first, then `node scripts/pwa-check.mjs`; it starts and restarts its own `vite preview` on `PWA_CHECK_PORT` (default 4199, bound to `127.0.0.1`), so nothing else needs to be running. It uses `channel: 'chromium'` because the headless shell denies the notifications permission, and it briefly edits `dist/client/sw.js` to test the update flow. Checks: activation, caches, manifest + icons, IndexedDB credentials, offline navigation and API, push rendering, and the update banner.
 
 ## D1 schema
@@ -267,6 +269,7 @@ Live smoke (hits the real sources):
 
 ```bash
 npx tsx scripts/smoke-api.ts
+npm run test:parsers             # fixture checks for the Flo readers (no network)
 ```
 
 Manual production checks:

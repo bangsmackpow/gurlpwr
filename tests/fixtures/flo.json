@@ -1,0 +1,62 @@
+{
+  "note": "Trimmed from live FloWrestling responses. Keep the shapes, not the size: each entry is a verbatim slice of the payload the readers consume.",
+  "searchItem": {
+    "entityType": "event",
+    "id": "24VOQuu5TvFtnS8F",
+    "title": "Creston @ Glenwood",
+    "metadata1": "Glenwood Community High School",
+    "metadata2": "Glenwood, IA",
+    "metadata3": "2026-12-10T23:30:00.000Z",
+    "url": "https://www.flowrestling.org/nextgen/events/16559577/information",
+    "event": {
+      "numberOfDays": 1,
+      "timeZone": "America/Chicago",
+      "status": "completed",
+      "startDate": "2026-12-10T23:30:00.000Z",
+      "endDate": "2026-12-11T05:59:00.000Z",
+      "venueName": "Glenwood Community High School",
+      "city": "Glenwood",
+      "region": "IA",
+      "levels": ["Varsity"],
+      "genders": ["female"]
+    }
+  },
+  "participantRecord": {
+    "id": "1DgVvXCEv2pup8pOO",
+    "personId": "0D7uC06JFt7JqbMJf",
+    "firstName": "Lydia",
+    "lastName": "Williams",
+    "grade": "HS Junior",
+    "division": null,
+    "weightClass": "190",
+    "teamId": "14DKlojawhEoeJL69H",
+    "teamName": "Creston",
+    "teamAbbreviation": "CRTN",
+    "isUnattached": false,
+    "currentPlacement": "6",
+    "arenaWrestlerId": "dc373da1-7ae8-5a07-972d-b488140db013",
+    "bracketIds": ["32D56ufGSkLe1sN6Vj"],
+    "bracketName": "190",
+    "legacyCorePersonId": "12208503"
+  },
+  "resultCard": {
+    "id": "event-wrestling-result-b35cbe4f-5c50-58f3-8299-8e3155672b26",
+    "type": "card:wrestling-result",
+    "outcome": "F 3-0 0:37",
+    "overtime": null,
+    "weightClass": "115",
+    "competitor1": {
+      "name": "Rylee Etter",
+      "teamName": "Glenwood",
+      "winnerText": null,
+      "rank": null
+    },
+    "competitor2": {
+      "name": "Mailey Heckman",
+      "teamName": "Creston",
+      "winnerText": "W",
+      "rank": null
+    }
+  },
+  "participantsRsc": "\"participants\":[{\"id\":\"1DgVvXCEv2pup8pOO\",\"personId\":\"0D7uC06JFt7JqbMJf\",\"firstName\":\"Lydia\",\"lastName\":\"Williams\",\"grade\":\"HS Junior\",\"division\":null,\"weightClass\":\"190\",\"teamName\":\"Creston\",\"teamAbbreviation\":\"CRTN\",\"currentPlacement\":\"6\",\"arenaWrestlerId\":\"dc373da1-7ae8-5a07-972d-b488140db013\",\"bracketName\":\"190\"}],\"total\":115,\"eventId\":\"16353436\""
+}
