@@ -56,6 +56,7 @@ npm run db:migrate:remote
 npx tsx scripts/smoke-api.ts
 node scripts/generate-icons.mjs  # or: npm run icons (also writes the notification badge)
 node scripts/pwa-check.mjs       # e2e PWA checks (needs `npm run build` + playwright chromium)
+node scripts/push-check.mjs      # e2e Web Push delivery check (same prerequisites)
 node scripts/generate-vapid-keys.mjs
 npm run deploy              # build + wrangler deploy
 ```
@@ -207,7 +208,9 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 - iOS push requires the PWA to be installed (iOS 16.4+). Do not assume browser-only push works there. iOS never fires `beforeinstallprompt`, so the install hint in Settings is the only path.
 - Push sending uses `@block65/webcrypto-web-push`; VAPID keys are in `.dev.vars` locally and Worker env/secret remotely.
 - `/api/config` exposes the public VAPID key.
-- A real end-to-end push on a physical device has **not** been verified yet.
+- `POST /api/push/test` (household key required) delivers a test alert to every subscription of the household and returns `{ attempted, sent, pruned, failed }`. Settings → **Send test** calls it. Dead endpoints (404/410) are deleted during any send, so `pruned` going up is normal after a device reinstalls.
+- Server-side delivery is verified end to end in Chromium (VAPID signing, payload encryption, FCM acceptance, notification rendered): `node scripts/push-check.mjs` after `npm run build`. It uses a persistent profile because an ephemeral context cannot register with the push service.
+- A real end-to-end push to a physical iPhone/Android PWA has **not** been verified; run **Send test** from the installed app to confirm that last hop.
 - `scripts/pwa-check.mjs` drives a real Chromium end to end. `npm run build` first, then `node scripts/pwa-check.mjs`; it starts and restarts its own `vite preview` on `PWA_CHECK_PORT` (default 4199, bound to `127.0.0.1`), so nothing else needs to be running. It uses `channel: 'chromium'` because the headless shell denies the notifications permission, and it briefly edits `dist/client/sw.js` to test the update flow. Checks: activation, caches, manifest + icons, IndexedDB credentials, offline navigation and API, push rendering, and the update banner.
 
 ## D1 schema

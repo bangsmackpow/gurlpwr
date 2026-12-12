@@ -27,6 +27,7 @@ import {
 	savePushSubscription,
 	syncHousehold,
 } from "./db";
+import { deliverPush } from "./push";
 
 const JSON_HEADERS = {
 	"content-type": "application/json; charset=utf-8",
@@ -185,6 +186,21 @@ export async function handleApi(
 					request.headers.get("user-agent"),
 				);
 				return envelope({ subscribed: true });
+			}
+			if (segments[1] === "test" && request.method === "POST") {
+				const delivery = await deliverPush(keyHash, {
+					title: "gurlpwr test",
+					body: "Push is working. Mat calls and results will land here.",
+					url: "/settings",
+					tag: "gurlpwr-test",
+				});
+				if (delivery.attempted === 0) {
+					throw new ApiError(
+						"No device is subscribed to push yet. Enable push on this device first.",
+						400,
+					);
+				}
+				return envelope(delivery);
 			}
 			if (segments[1] === "unsubscribe" && request.method === "POST") {
 				const body = (await request.json()) as { endpoint?: string };

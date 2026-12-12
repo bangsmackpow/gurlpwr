@@ -5,6 +5,7 @@ import {
 	Copy,
 	Download,
 	RefreshCw,
+	Send,
 	Smartphone,
 	Trash2,
 	Users,
@@ -60,6 +61,8 @@ function SettingsPage() {
 	const [wrestlerWeight, setWrestlerWeight] = useState("");
 	const [pushBusy, setPushBusy] = useState(false);
 	const [pushError, setPushError] = useState<string | null>(null);
+	const [testBusy, setTestBusy] = useState(false);
+	const [testResult, setTestResult] = useState<string | null>(null);
 	const [copied, setCopied] = useState(false);
 	const [scanBusy, setScanBusy] = useState(false);
 	const [scanResult, setScanResult] = useState<string | null>(null);
@@ -77,6 +80,7 @@ function SettingsPage() {
 	const togglePush = async () => {
 		setPushBusy(true);
 		setPushError(null);
+		setTestResult(null);
 		try {
 			if (state.pushEnabled) await disablePushNotifications();
 			else await enablePushNotifications();
@@ -86,6 +90,41 @@ function SettingsPage() {
 			);
 		} finally {
 			setPushBusy(false);
+		}
+	};
+
+	const sendTestPush = async () => {
+		setTestBusy(true);
+		setPushError(null);
+		setTestResult(null);
+		try {
+			const result = await apiPost<{
+				attempted: number;
+				sent: number;
+				pruned: number;
+				failed: number;
+			}>("/api/push/test");
+			const parts = [
+				result.sent > 0
+					? `Sent to ${result.sent} device${result.sent === 1 ? "" : "s"}`
+					: `No device accepted the alert (${result.attempted} tried)`,
+			];
+			if (result.pruned > 0) parts.push(`${result.pruned} stale removed`);
+			if (result.failed > 0) parts.push(`${result.failed} failed`);
+			setTestResult(parts.join(" · "));
+			if (result.sent === 0) {
+				setPushError(
+					"The push service rejected every subscription. Disable and re-enable push on this device.",
+				);
+			}
+		} catch (error) {
+			setPushError(
+				error instanceof Error
+					? error.message
+					: "Could not send a test notification",
+			);
+		} finally {
+			setTestBusy(false);
 		}
 	};
 
@@ -179,20 +218,40 @@ function SettingsPage() {
 										{pushError}
 									</p>
 								) : null}
-								<Button
-									type="button"
-									size="sm"
-									variant={state.pushEnabled ? "outline" : "default"}
-									disabled={pushBusy}
-									className="mt-3 font-bold uppercase tracking-wider"
-									onClick={() => void togglePush()}
-								>
-									{pushBusy
-										? "Working…"
-										: state.pushEnabled
-											? "Disable push"
-											: "Enable push"}
-								</Button>
+								{testResult ? (
+									<p className="mt-2 rounded-lg border border-primary/30 bg-primary/10 p-2 text-xs text-primary">
+										{testResult}
+									</p>
+								) : null}
+								<div className="mt-3 flex flex-wrap gap-2">
+									<Button
+										type="button"
+										size="sm"
+										variant={state.pushEnabled ? "outline" : "default"}
+										disabled={pushBusy}
+										className="font-bold uppercase tracking-wider"
+										onClick={() => void togglePush()}
+									>
+										{pushBusy
+											? "Working…"
+											: state.pushEnabled
+												? "Disable push"
+												: "Enable push"}
+									</Button>
+									{state.pushEnabled ? (
+										<Button
+											type="button"
+											size="sm"
+											variant="secondary"
+											disabled={testBusy}
+											className="font-bold uppercase tracking-wider"
+											onClick={() => void sendTestPush()}
+										>
+											<Send className="size-4" />
+											{testBusy ? "Sending…" : "Send test"}
+										</Button>
+									) : null}
+								</div>
 							</div>
 						</div>
 					</Card>
