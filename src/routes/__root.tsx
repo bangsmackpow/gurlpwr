@@ -9,8 +9,13 @@ import {
 import { useEffect } from "react";
 
 import { AppShell, EmptyState, ErrorState } from "#/components/app-shell";
+import { PwaUpdateBanner } from "#/components/pwa-update-banner";
 import { initHouseholdSync } from "#/lib/household";
-import { initInstallPrompt, registerServiceWorker } from "#/lib/pwa";
+import {
+	initInstallPrompt,
+	mirrorServiceWorkerCredentials,
+	registerServiceWorker,
+} from "#/lib/pwa";
 
 import appCss from "../styles.css?url";
 
@@ -90,6 +95,7 @@ function RootError({ error }: { error: unknown }) {
 function PwaBoot() {
 	useEffect(() => {
 		registerServiceWorker();
+		void mirrorServiceWorkerCredentials();
 		const cleanupInstall = initInstallPrompt();
 		const cleanupSync = initHouseholdSync();
 		return () => {
@@ -112,6 +118,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<QueryClientProvider client={context.queryClient}>
 					<AppShell>{children}</AppShell>
 				</QueryClientProvider>
+				<PwaUpdateBanner />
 				<PwaBoot />
 				<Scripts />
 			</body>

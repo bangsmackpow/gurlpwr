@@ -32,6 +32,7 @@ import {
 } from "#/lib/household";
 import {
 	canInstall,
+	isIos,
 	isStandalone,
 	promptInstall,
 	subscribeInstall,
@@ -135,10 +136,11 @@ function SettingsPage() {
 									>
 										<Download className="size-4" /> Install app
 									</Button>
-								) : !standalone ? (
+								) : !standalone && mounted ? (
 									<p className="mt-2 text-xs text-muted-foreground">
-										On iPhone: Share → Add to Home Screen. On Android: browser
-										menu → Install app.
+										{isIos()
+											? "On iPhone and iPad: open the Share menu → Add to Home Screen."
+											: "Open the browser menu and choose Install app (or Add to Home screen)."}
 									</p>
 								) : null}
 							</div>
