@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ErrorState, PageTitle, SectionHeading } from "#/components/app-shell";
+import { ShareSheet } from "#/components/share-sheet";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card } from "#/components/ui/card";
@@ -166,16 +167,25 @@ function SettingsPage() {
 										? "You are running the installed app."
 										: "Install the PWA for a full-screen app and reliable iOS push notifications."}
 								</p>
-								{installable ? (
-									<Button
-										type="button"
-										size="sm"
-										className="mt-3 gap-1.5 font-bold uppercase tracking-wider"
-										onClick={() => void promptInstall()}
-									>
-										<Download className="size-4" /> Install app
-									</Button>
-								) : !standalone && mounted ? (
+								<div className="mt-3 flex flex-wrap gap-2">
+									{installable ? (
+										<Button
+											type="button"
+											size="sm"
+											className="gap-1.5 font-bold uppercase tracking-wider"
+											onClick={() => void promptInstall()}
+										>
+											<Download className="size-4" /> Install app
+										</Button>
+									) : null}
+									<ShareSheet
+										path="/"
+										title="gurlpwr"
+										description="Scan to open gurlpwr on another phone, or send the link."
+										label="Share app"
+									/>
+								</div>
+								{!installable && !standalone && mounted ? (
 									<p className="mt-2 text-xs text-muted-foreground">
 										{isIos()
 											? "On iPhone and iPad: open the Share menu → Add to Home Screen."

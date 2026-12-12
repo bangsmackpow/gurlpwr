@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ErrorState, LoadingBlock } from "#/components/app-shell";
 import { FollowButton } from "#/components/follow-button";
 import { MatchCard } from "#/components/match-card";
+import { ShareSheet } from "#/components/share-sheet";
 import { EventStatusBadge, MatchStatusBadge } from "#/components/status-badge";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -166,13 +167,18 @@ function TournamentView({ type, id }: { type: EventTypeAlias; id: number }) {
 								) : null}
 							</div>
 
-							<div className="mt-4 flex gap-2">
+							<div className="mt-4 flex flex-wrap gap-2">
 								<Button asChild size="sm" variant="outline" className="gap-1.5">
 									<a href={externalUrl} target="_blank" rel="noreferrer">
 										Open on {sourceLabel(tournament.data.source)}
 										<ExternalLink className="size-3.5" />
 									</a>
 								</Button>
+								<ShareSheet
+									path={`/tournaments/${type}/${id}`}
+									title={tournament.data.name}
+									description="Scan to open this event on another phone, or send the link to another parent."
+								/>
 							</div>
 						</div>
 					</Card>
