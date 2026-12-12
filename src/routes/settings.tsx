@@ -345,6 +345,27 @@ function SettingsPage() {
 				</section>
 
 				<section>
+					<SectionHeading title="Pair another device" />
+					<Card className="border-border/80 bg-card/60 p-4">
+						<p className="text-sm text-muted-foreground">
+							Scan this on a second phone to give it the same follows and
+							alerts. It contains your household key, so treat it like a
+							password: anyone who scans it can read and change your household.
+						</p>
+						<div className="mt-3">
+							{mounted && state.householdKey ? (
+								<ShareSheet
+									path={`/#pair=${state.householdKey}`}
+									title="Pair a device"
+									description="Open gurlpwr on the other phone and scan this. The link carries your household key."
+									label="Show pairing QR"
+								/>
+							) : null}
+						</div>
+					</Card>
+				</section>
+
+				<section>
 					<SectionHeading
 						title="Watch wrestlers"
 						meta={`${state.watchWrestlers.length} saved`}

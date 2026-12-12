@@ -293,6 +293,31 @@ export async function saveWrestlerState(
 		.run();
 }
 
+export async function saveEventCheck(
+	keyHash: string,
+	eventKey: string,
+): Promise<void> {
+	await env.DB.prepare(
+		`INSERT INTO event_checks (key_hash, event_key, checked_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key_hash, event_key) DO UPDATE SET checked_at = excluded.checked_at`,
+	)
+		.bind(keyHash, eventKey, now())
+		.run();
+}
+
+export async function loadEventCheck(
+	keyHash: string,
+	eventKey: string,
+): Promise<string | null> {
+	const row = await env.DB.prepare(
+		"SELECT checked_at FROM event_checks WHERE key_hash = ? AND event_key = ?",
+	)
+		.bind(keyHash, eventKey)
+		.first<{ checked_at: string }>();
+	return row?.checked_at ?? null;
+}
+
 export async function loadWrestlerState(
 	keyHash: string,
 	personKey: string,

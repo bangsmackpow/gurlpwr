@@ -1,6 +1,6 @@
 import type { EventBundle } from "#/hooks/use-event-data";
 import { matchResultLabel } from "#/lib/format";
-import { addDaysIso } from "#/lib/opentw/dates";
+import { addDaysIso, todayIso } from "#/lib/opentw/dates";
 import {
 	getTournament,
 	getTournamentBracket,
@@ -23,9 +23,11 @@ import type { FavoriteRow } from "./db";
 import {
 	listDiscoveredEvents,
 	listHouseholds,
+	loadEventCheck,
 	loadHousehold,
 	loadWrestlerState,
 	markNotification,
+	saveEventCheck,
 	saveWrestlerState,
 	upsertDiscoveredEvent,
 } from "./db";
@@ -103,6 +105,39 @@ async function discoveryCandidates(
 
 function eventKey(type: string, id: number | string): string {
 	return `${type}:${id}`;
+}
+
+const QUIET_EVENT_INTERVAL = 30 * 60 * 1000;
+const FINISHED_EVENT_INTERVAL = 6 * 60 * 60 * 1000;
+
+/**
+ * How long a scan may skip an event. Live events change minute to minute, so
+ * they are always checked; a finished event is stable for hours, and rebuilding
+ * its bundle every ten minutes is pure cost.
+ */
+function eventCheckInterval(event: EventRef): number {
+	const start = event.startDate ?? event.endDate ?? "";
+	const end = event.endDate ?? event.startDate ?? "";
+	if (!start && !end) return 0;
+
+	const today = todayIso();
+	if (today >= start && today <= end) return 0;
+	return today < start ? QUIET_EVENT_INTERVAL : FINISHED_EVENT_INTERVAL;
+}
+
+async function shouldSkipEvent(
+	keyHash: string,
+	key: string,
+	event: EventRef,
+): Promise<boolean> {
+	const interval = eventCheckInterval(event);
+	if (interval === 0) return false;
+
+	const checkedAt = await loadEventCheck(keyHash, key);
+	if (!checkedAt) return false;
+
+	const age = Date.now() - Date.parse(checkedAt);
+	return Number.isFinite(age) && age < interval;
 }
 
 function participantKey(participant: Participant): string {
@@ -423,15 +458,17 @@ export async function scanHousehold(
 	}
 
 	for (const event of events.values()) {
+		const key = eventKey(event.type, event.id);
+		if (await shouldSkipEvent(keyHash, key, event)) continue;
+
 		const directFavorites = household.favorites.filter(
 			(favorite) =>
 				favorite.tournamentType === event.type &&
 				Number(favorite.tournamentId) === event.id,
 		);
-		const bundle = await buildBundle(event);
-		if (!bundle) continue;
-		if (!bundle.info.name && event.name) bundle.info.name = event.name;
 
+		// Load the entry list before the bundle: a bundle fetches results and every
+		// weight's bracket, and most events have nobody we follow.
 		let participants: Participant[] = [];
 		try {
 			participants = await loadParticipantsForMatching(
@@ -516,7 +553,15 @@ export async function scanHousehold(
 			});
 		}
 
+		// Record before the early exit so events with nobody in them are also
+		// remembered and skipped next time.
+		await saveEventCheck(keyHash, key);
+
 		if (candidates.size === 0) continue;
+
+		const bundle = await buildBundle(event);
+		if (!bundle) continue;
+		if (!bundle.info.name && event.name) bundle.info.name = event.name;
 
 		for (const candidate of candidates.values()) {
 			const participant =
@@ -599,11 +644,19 @@ export async function scanHousehold(
 			);
 
 			if (!previous && candidate.watchOnly) {
+				// One alert per person+event, and never for something already finished.
+				const finishing = event.endDate ?? event.startDate ?? "";
+				const current = finishing >= addDaysIso(0);
 				const foundKey = `${eventKey(event.type, event.id)}:${candidate.personKey}:found`;
-				if (await markNotification(keyHash, foundKey)) {
+				if (current && (await markNotification(keyHash, foundKey))) {
 					await sendPushToHousehold(keyHash, {
-						title: `${candidate.name} found at ${event.name}`,
-						body: [candidate.team, weightClass].filter(Boolean).join(" · "),
+						title: `${candidate.name} is entered`,
+						body: [
+							event.name,
+							[candidate.team, weightClass].filter(Boolean).join(" · "),
+						]
+							.filter(Boolean)
+							.join(" — "),
 						tag: foundKey,
 						url: `/tournaments/${event.type}/${event.id}`,
 					});

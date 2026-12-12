@@ -130,6 +130,8 @@ Browser (`gurlpwr.state.v1`):
 ```
 
 - `household.ts` debounces a full-state sync to `POST /api/household`.
+- Pairing: `/#pair=<householdKey>` is read on boot by `initPairing()` in `src/lib/pairing.ts`. It fetches that household **as the key from the link** (`apiGetAs`), merges it into local state instead of replacing it, then syncs. The fragment is stripped afterwards so the secret never reaches the server or the referrer. Settings → **Pair another device** shows the QR.
+- Two paired devices share one server household, and `syncHousehold` is delete-and-reinsert, so the last device to sync wins. Pairing merges at join time; an offline device that syncs an old set can still drop the other device's newer additions. There is no per-item version or tombstone yet.
 - The server stores `SHA-256(householdKey)`, never the raw key.
 - `syncHousehold` deletes and reinserts the household's favorites/watch rows. Keep all fields in the sync payload when adding a field.
 - If you add a watch-rule field, update all of these together:
@@ -206,6 +208,12 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 
 `src/lib/opentw/cache.ts` uses an isolate memory map plus `caches.default`. TTLs are per reader. A first large Flo `/results` call can take 10–20 seconds because it fetches every weight's compact bracket; later calls are cached.
 
+### Scan cadence
+
+- `scanHousehold` builds an entry list **before** the event bundle: a bundle fetches results and every weight's bracket, and most tracked events contain nobody you follow.
+- `event_checks` records the last visit per household + event. Live/today events are always checked, upcoming ones every 30 minutes, finished ones every 6 hours. Skip a check only through `shouldSkipEvent`.
+- "X is entered" push fires once per person + event (`notifications` key `<event>:<person>:found`) and never for an event that has already finished.
+
 ## PWA / push
 
 - `public/sw.js` is hand-written and versioned by cache name (`gurlpwr-shell-v2`, `-assets-v2`, `-api-v2`). Bump all three when the caching strategy changes; `activate` deletes any `gurlpwr-` cache that is not in the active list.
@@ -231,6 +239,7 @@ Migrations:
 - `0001_init.sql`: households, favorites, watch_teams, push_subscriptions, discovered_events, wrestler_state, notifications
 - `0002_watch_wrestlers.sql`: watch_wrestlers
 - `0003_watch_wrestler_division.sql`: `gender`, `level`, `weight` columns
+- `0004_event_checks.sql`: `event_checks` (per household + event scan timestamps)
 
 Important tables:
 

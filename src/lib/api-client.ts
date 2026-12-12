@@ -40,12 +40,13 @@ function buildUrl(
 async function requestEnvelope<T, M = unknown>(
 	path: string,
 	init: RequestInit,
+	householdKey?: string,
 ): Promise<ApiResult<T, M>> {
 	const response = await fetch(path, {
 		...init,
 		headers: {
 			accept: "application/json",
-			"x-household-key": ensureHouseholdKey(),
+			"x-household-key": householdKey ?? ensureHouseholdKey(),
 			...(init.headers ?? {}),
 		},
 	});
@@ -86,6 +87,19 @@ export function apiGetWithMeta<T, M = unknown>(
 	params?: Record<string, string | number | undefined | null>,
 ): Promise<ApiResult<T, M>> {
 	return requestEnvelope<T, M>(buildUrl(path, params), { method: "GET" });
+}
+
+/** Read another household, for example while a device is being paired. */
+export function apiGetAs<T>(
+	path: string,
+	householdKey: string,
+	params?: Record<string, string | number | undefined | null>,
+): Promise<T> {
+	return requestEnvelope<T>(
+		buildUrl(path, params),
+		{ method: "GET" },
+		householdKey,
+	).then((result) => result.data);
 }
 
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {

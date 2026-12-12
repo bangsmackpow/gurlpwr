@@ -9,8 +9,10 @@ import {
 import { useEffect } from "react";
 
 import { AppShell, EmptyState, ErrorState } from "#/components/app-shell";
+import { PairingNotice } from "#/components/pairing-notice";
 import { PwaUpdateBanner } from "#/components/pwa-update-banner";
 import { initHouseholdSync } from "#/lib/household";
+import { initPairing } from "#/lib/pairing";
 import {
 	initInstallPrompt,
 	mirrorServiceWorkerCredentials,
@@ -96,6 +98,7 @@ function PwaBoot() {
 	useEffect(() => {
 		registerServiceWorker();
 		void mirrorServiceWorkerCredentials();
+		void initPairing();
 		const cleanupInstall = initInstallPrompt();
 		const cleanupSync = initHouseholdSync();
 		return () => {
@@ -119,6 +122,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					<AppShell>{children}</AppShell>
 				</QueryClientProvider>
 				<PwaUpdateBanner />
+				<PairingNotice />
 				<PwaBoot />
 				<Scripts />
 			</body>
