@@ -181,7 +181,9 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 - Flo-only events get the synthetic `flo` event type. `resolveFloEvent("flo", id)` returns the id and never calls TrackWrestling (Flo and TrackWrestling ids are different namespaces).
 - `searchEverything()` merges both indexes: TrackWrestling supplies paging, Flo contributes page 0 only. Flo hits are filtered by the requested state/date and deduped against TrackWrestling by normalized `name + start_date`.
 - Flo search doubles as the dual-meet index: `Creston @ Glenwood`, `Glenwood/Creston/St. Albert`, etc. only exist on Flo.
-- Flo **dual/meet pages expose no bracket or results payload** (the page is client-rendered), so `getResults`/`getBrackets` return empty for them. Entry lists (`participants`) do work — that is how a Flo dual surfaces its lineup.
+- Flo **dual/meet pages expose no bracket payload**, so `getBrackets` returns empty for them. Entry lists (`participants`) do work — that is how a Flo dual surfaces its lineup.
+- Dual **results** come from a different host: `https://api.flowrestling.org/api/experiences/web/event-hub/<id>/results` (`fetchFloExperiences`). Walk the layout JSON for `card:wrestling-result` nodes; `competitor*.winnerText === "W"` marks the winner and `outcome` is "F 3-0 0:37". `getResults` falls back to these cards only when the bracket reader produced no matches, because the cards are a partial set and tournaments still need brackets.
+- That experiences endpoint is a page-layout sampler: a dual may legitimately carry only a couple of rows. Flo, not us, decides how much of the meet was recorded.
 
 ### Flo entry lists are truncated
 

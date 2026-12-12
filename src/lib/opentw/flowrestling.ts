@@ -25,6 +25,7 @@ import type {
 	Wrestler,
 } from "./types";
 import {
+	fetchFloExperiences,
 	fetchFloHtml,
 	fetchFloJson,
 	fetchFloRsc,
@@ -971,9 +972,137 @@ function matchFromBout(
 	};
 }
 
+interface FloResultCard {
+	id?: string;
+	weightClass?: string | null;
+	outcome?: string | null;
+	competitor1?: {
+		name?: string | null;
+		teamName?: string | null;
+		winnerText?: string | null;
+		rank?: number | null;
+	} | null;
+	competitor2?: {
+		name?: string | null;
+		teamName?: string | null;
+		winnerText?: string | null;
+		rank?: number | null;
+	} | null;
+}
+
+function collectResultCards(
+	node: unknown,
+	out: FloResultCard[] = [],
+): FloResultCard[] {
+	if (!node || typeof node !== "object") return out;
+	if (Array.isArray(node)) {
+		for (const item of node) collectResultCards(item, out);
+		return out;
+	}
+	const record = node as Record<string, unknown> & FloResultCard;
+	if (record.type === "card:wrestling-result") out.push(record);
+	for (const value of Object.values(record)) collectResultCards(value, out);
+	return out;
+}
+
+function cardCompetitor(side: FloResultCard["competitor1"]): Competitor | null {
+	const name = side?.name?.trim();
+	if (!name) return null;
+	return {
+		name,
+		team: side?.teamName?.trim() || null,
+		record: null,
+		id: null,
+		team_id: null,
+		team_abbreviation: null,
+		seed: typeof side?.rank === "number" ? side.rank : null,
+	};
+}
+
+function matchFromCard(card: FloResultCard): MatchResult | null {
+	const first = cardCompetitor(card.competitor1);
+	const second = cardCompetitor(card.competitor2);
+	if (!first && !second) return null;
+
+	const secondWon = card.competitor2?.winnerText === "W";
+	const winner = secondWon ? second : first;
+	const loser = secondWon ? first : second;
+	if (!winner) return null;
+
+	const outcome = (card.outcome ?? "").trim();
+	const code = outcome.split(/\s+/)[0]?.toUpperCase() ?? "";
+	const score = /(\d+)\s*-\s*(\d+)/.exec(outcome);
+	const time = /(\d+:\d{2})/.exec(outcome)?.[1] ?? null;
+
+	const who = (side: Competitor) =>
+		side.team ? `${side.name} (${side.team})` : side.name;
+	const text = loser
+		? `${who(winner)} over ${who(loser)}${outcome ? ` (${outcome})` : ""}`
+		: `${who(winner)} won`;
+
+	return {
+		round: null,
+		weight_class: card.weightClass?.trim() || null,
+		winner,
+		loser,
+		win_type: WIN_CODES[code] ?? null,
+		result: outcome || null,
+		winner_score: score ? Number.parseInt(score[1], 10) : null,
+		loser_score: score ? Number.parseInt(score[2], 10) : null,
+		time,
+		text,
+		id: card.id?.replace(/^event-wrestling-result-/, "") ?? null,
+		bout_number: null,
+	};
+}
+
+/**
+ * Dual meets have no brackets, so `getResults` finds nothing. Flo still renders
+ * a handful of `card:wrestling-result` entries for them, which is better than an
+ * empty tab. Tournaments keep the bracket reader because it is complete.
+ */
+async function getResultsFromCards(eventId: string): Promise<WeightResults[]> {
+	const key = `flo:results-cards:${eventId}`;
+	return cached(key, 120, async () => {
+		const payload = await fetchFloExperiences<unknown>(
+			`event-hub/${eventId}/results`,
+			{
+				version: "1.33.2",
+				tz: "UTC",
+				isEventHubLayoutEnabled: "true",
+				isEventHubBracketsEnabled: "false",
+				site_id: 2,
+			},
+		);
+
+		const byWeight = new Map<string, WeightResults>();
+		for (const card of collectResultCards(payload)) {
+			const match = matchFromCard(card);
+			if (!match) continue;
+			const label = match.weight_class ?? "Dual";
+			const bucket = byWeight.get(label) ?? {
+				weight_class: label,
+				placements: [],
+				matches: [],
+			};
+			bucket.matches.push(match);
+			byWeight.set(label, bucket);
+		}
+
+		return [...byWeight.values()].sort((a, b) => {
+			const aWeight = Number.parseFloat(a.weight_class.replace(/[^\d.]/g, ""));
+			const bWeight = Number.parseFloat(b.weight_class.replace(/[^\d.]/g, ""));
+			if (Number.isFinite(aWeight) && Number.isFinite(bWeight)) {
+				return aWeight - bWeight;
+			}
+			return a.weight_class.localeCompare(b.weight_class);
+		});
+	});
+}
+
 export async function getResults(eventId: string): Promise<WeightResults[]> {
 	const key = `flo:results:${eventId}`;
-	return cached(key, 120, async () => {
+	const results = await cached(key, 120, async () => {
 		const { divisions, weights } = await getBracketIndex(eventId);
 		const divisionNames = new Map(
 			divisions.map((division) => [
@@ -1022,6 +1151,13 @@ export async function getResults(eventId: string): Promise<WeightResults[]> {
 			return { weight_class: label, placements, matches };
 		});
 	});
+
+	const hasMatches = results.some((weight) => weight.matches.length > 0);
+	if (hasMatches) return results;
+
+	// Duals and meets have no brackets; fall back to Flo's result cards.
+	const cards = await getResultsFromCards(eventId).catch(() => []);
+	return cards.length > 0 ? cards : results;
 }
 
 export async function getRoundOptions(eventId: string): Promise<RoundOptions> {

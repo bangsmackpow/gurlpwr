@@ -265,6 +265,61 @@ export function fetchFloRsc(path: string): Promise<string> {
 	});
 }
 
+const FLO_EXPERIENCES = "https://api.flowrestling.org/api/experiences/web";
+
+/**
+ * Flo's page-layout API. Its `event-hub/<id>/results` response carries the dual
+ * meet cards that never appear in the brackets payload.
+ */
+export async function fetchFloExperiences<T>(
+	path: string,
+	params: Record<string, string | number | undefined> = {},
+): Promise<T> {
+	await throttle("flo");
+	const query = new URLSearchParams();
+	for (const [key, value] of Object.entries(params)) {
+		if (value !== undefined && value !== null && value !== "") {
+			query.set(key, String(value));
+		}
+	}
+	const suffix = query.size > 0 ? `?${query}` : "";
+	const url = `${FLO_EXPERIENCES}/${path.replace(/^\/+/, "")}${suffix}`;
+
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			headers: {
+				accept: "application/json",
+				"user-agent": USER_AGENT,
+				origin: "https://www.flowrestling.org",
+				referer: "https://www.flowrestling.org/",
+			},
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+		});
+	} catch (error) {
+		throw new UpstreamError(
+			`Could not reach FloWrestling (${error instanceof Error ? error.name : "network error"})`,
+			502,
+		);
+	}
+
+	if (response.status !== 200) {
+		throw new UpstreamError(
+			`FloWrestling returned HTTP ${response.status} for ${path}`,
+			response.status === 404 ? 404 : response.status === 429 ? 503 : 502,
+		);
+	}
+
+	try {
+		return (await response.json()) as T;
+	} catch {
+		throw new UpstreamError(
+			`FloWrestling returned something other than JSON for ${path}`,
+			502,
+		);
+	}
+}
+
 export async function fetchFloJson<T>(
 	path: string,
 	params: Record<string, string | number | undefined> = {},
