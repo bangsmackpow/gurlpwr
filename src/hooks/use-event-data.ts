@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { apiGet } from "#/lib/api-client";
+import { apiGet, apiGetWithMeta } from "#/lib/api-client";
 import { eventStatus } from "#/lib/format";
 import type { BracketResponse } from "#/lib/opentw/service";
 import type {
@@ -13,6 +13,14 @@ import type {
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 const ONE_MINUTE = 60 * 1000;
+
+export interface EntryList {
+	participants: Participant[];
+	/** Registered entries for the event, when the source reports one. */
+	total: number | null;
+	/** True when the source returned only the first page of a larger list. */
+	truncated: boolean;
+}
 
 function liveInterval(tournament: Tournament | undefined): number | false {
 	if (!tournament) return false;
@@ -46,11 +54,23 @@ export function useTournament(type: EventTypeAlias, id: number) {
 	});
 }
 
-export function useEntries(type: EventTypeAlias, id: number) {
+export function useEntries(type: EventTypeAlias, id: number, search?: string) {
+	const term = search?.trim() ?? "";
 	return useQuery({
-		queryKey: ["entries", type, id],
-		queryFn: () =>
-			apiGet<Participant[]>(`/api/tournaments/${type}/${id}/wrestlers`),
+		queryKey: ["entries", type, id, term],
+		queryFn: async (): Promise<EntryList> => {
+			const result = await apiGetWithMeta<
+				Participant[],
+				{ total?: number | null; truncated?: boolean }
+			>(`/api/tournaments/${type}/${id}/wrestlers`, {
+				search: term || undefined,
+			});
+			return {
+				participants: result.data,
+				total: result.meta?.total ?? null,
+				truncated: result.meta?.truncated ?? false,
+			};
+		},
 		staleTime: FIVE_MINUTES,
 	});
 }

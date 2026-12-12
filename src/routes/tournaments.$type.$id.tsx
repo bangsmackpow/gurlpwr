@@ -9,7 +9,7 @@ import {
 	Trophy,
 	Users,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ErrorState, LoadingBlock } from "#/components/app-shell";
 import { FollowButton } from "#/components/follow-button";
 import { MatchCard } from "#/components/match-card";
@@ -216,10 +216,28 @@ function EntriesTab({ type, id }: { type: EventTypeAlias; id: number }) {
 	const tournament = useTournament(type, id);
 	const entries = useEntries(type, id);
 	const [filter, setFilter] = useState("");
+	const [searchTerm, setSearchTerm] = useState("");
+
+	// Flo renders 100 entries and ignores offset parameters, but filters
+	// server-side. When the list is truncated, typing runs the search upstream.
+	useEffect(() => {
+		const trimmed = filter.trim();
+		if (trimmed.length < 2) {
+			setSearchTerm("");
+			return;
+		}
+		const timer = setTimeout(() => setSearchTerm(trimmed), 300);
+		return () => clearTimeout(timer);
+	}, [filter]);
+
+	const truncated = entries.data?.truncated ?? false;
+	const activeSearch = truncated && searchTerm.length >= 2 ? searchTerm : "";
+	const search = useEntries(type, id, activeSearch);
+	const source = activeSearch ? search.data : entries.data;
 
 	const groups = useMemo(() => {
 		const map = new Map<string, Participant[]>();
-		for (const participant of entries.data ?? []) {
+		for (const participant of source?.participants ?? []) {
 			if (!participant.name) continue;
 			const weight = participant.weight_class ?? "Unassigned";
 			const division = participant.division ?? "";
@@ -243,7 +261,7 @@ function EntriesTab({ type, id }: { type: EventTypeAlias; id: number }) {
 				}
 				return a.weight.localeCompare(b.weight);
 			});
-	}, [entries.data]);
+	}, [source]);
 
 	const filtered = useMemo(() => {
 		const needle = filter.trim().toLowerCase();
@@ -278,7 +296,11 @@ function EntriesTab({ type, id }: { type: EventTypeAlias; id: number }) {
 		);
 	}
 
-	if (groups.length === 0) {
+	const loadedCount = source?.participants.length ?? 0;
+	const hidden =
+		truncated && entries.data?.total ? entries.data.total - loadedCount : 0;
+
+	if (loadedCount === 0 && !activeSearch) {
 		return (
 			<div className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
 				No entries are published for this event yet.
@@ -288,66 +310,88 @@ function EntriesTab({ type, id }: { type: EventTypeAlias; id: number }) {
 
 	return (
 		<div>
-			<div className="relative mb-4">
+			<div className="relative mb-2">
 				<Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 				<Input
 					value={filter}
 					onChange={(event) => setFilter(event.target.value)}
-					placeholder="Filter by wrestler or team"
+					placeholder={
+						truncated
+							? "Search all entries by wrestler or team"
+							: "Filter by wrestler or team"
+					}
 					className="h-10 pl-9"
 				/>
 			</div>
 
-			<div className="space-y-6">
-				{filtered.map((group) => (
-					<section key={`${group.division}|${group.weight}`}>
-						<div className="mb-2 flex items-baseline justify-between gap-2">
-							<h2 className="font-display text-xl font-extrabold">
-								{group.weight}
-								{group.division ? (
-									<span className="ml-2 text-sm font-semibold text-muted-foreground">
-										{group.division}
-									</span>
-								) : null}
-							</h2>
-							<span className="text-xs text-muted-foreground">
-								{group.participants.length} entries
-							</span>
-						</div>
-						<div className="space-y-2">
-							{group.participants.map((participant) => (
-								<Card
-									key={`${participant.id ?? participant.name}-${participant.team ?? ""}-${participant.weight_class ?? ""}`}
-									className="border-border/70 bg-card/60 p-0"
-								>
-									<div className="flex items-center gap-3 p-3">
-										<div className="min-w-0 flex-1">
-											<p className="truncate text-sm font-bold">
-												{participant.name}
-											</p>
-											<p className="truncate text-xs text-muted-foreground">
-												{[
-													participant.team,
-													participant.record,
-													participant.grade,
-												]
-													.filter(Boolean)
-													.join(" · ") || "Team TBA"}
-											</p>
+			{truncated && hidden > 0 && !activeSearch ? (
+				<p className="mb-4 rounded-lg border border-border/70 bg-muted/40 p-2 text-xs text-muted-foreground">
+					Showing the first {loadedCount} of {entries.data?.total} entries — Flo
+					only sends the first page. Search a name or team to reach the rest.
+				</p>
+			) : null}
+			{activeSearch && search.isFetching ? (
+				<p className="mb-4 text-xs text-muted-foreground">
+					Searching all {entries.data?.total ?? ""} entries…
+				</p>
+			) : null}
+
+			{filtered.length === 0 ? (
+				<div className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+					No entries match “{filter.trim()}”.
+				</div>
+			) : (
+				<div className="space-y-6">
+					{filtered.map((group) => (
+						<section key={`${group.division}|${group.weight}`}>
+							<div className="mb-2 flex items-baseline justify-between gap-2">
+								<h2 className="font-display text-xl font-extrabold">
+									{group.weight}
+									{group.division ? (
+										<span className="ml-2 text-sm font-semibold text-muted-foreground">
+											{group.division}
+										</span>
+									) : null}
+								</h2>
+								<span className="text-xs text-muted-foreground">
+									{group.participants.length} entries
+								</span>
+							</div>
+							<div className="space-y-2">
+								{group.participants.map((participant) => (
+									<Card
+										key={`${participant.id ?? participant.name}-${participant.team ?? ""}-${participant.weight_class ?? ""}`}
+										className="border-border/70 bg-card/60 p-0"
+									>
+										<div className="flex items-center gap-3 p-3">
+											<div className="min-w-0 flex-1">
+												<p className="truncate text-sm font-bold">
+													{participant.name}
+												</p>
+												<p className="truncate text-xs text-muted-foreground">
+													{[
+														participant.team,
+														participant.record,
+														participant.grade,
+													]
+														.filter(Boolean)
+														.join(" · ") || "Team TBA"}
+												</p>
+											</div>
+											{tournament.data ? (
+												<FollowButton
+													tournament={tournament.data}
+													participant={participant}
+												/>
+											) : null}
 										</div>
-										{tournament.data ? (
-											<FollowButton
-												tournament={tournament.data}
-												participant={participant}
-											/>
-										) : null}
-									</div>
-								</Card>
-							))}
-						</div>
-					</section>
-				))}
-			</div>
+									</Card>
+								))}
+							</div>
+						</section>
+					))}
+				</div>
+			)}
 		</div>
 	);
 }

@@ -208,6 +208,42 @@ export async function getTournamentParticipants(
 		: getParticipants(type, tournamentId);
 }
 
+/**
+ * Entry list plus the event's registered total, so callers can tell that Flo
+ * truncated the table (it renders 100 rows and ignores offset parameters).
+ */
+export async function getTournamentParticipantPage(
+	type: EventTypeAlias,
+	tournamentId: number,
+): Promise<{ participants: Participant[]; total: number | null }> {
+	const eventId = await resolveFloEvent(type, tournamentId);
+	if (eventId) return flo.getParticipantPage(eventId);
+	const participants = await getParticipants(type, tournamentId);
+	return { participants, total: participants.length };
+}
+
+/**
+ * Flo filters its entry list server-side, which is the only way to reach
+ * wrestlers past the 100-row render limit.
+ */
+export async function searchTournamentParticipants(
+	type: EventTypeAlias,
+	tournamentId: number,
+	term: string,
+): Promise<Participant[]> {
+	const eventId = await resolveFloEvent(type, tournamentId);
+	if (eventId) return flo.searchParticipants(eventId, term);
+
+	const needle = term.trim().toLowerCase();
+	if (!needle) return getParticipants(type, tournamentId);
+	const participants = await getParticipants(type, tournamentId);
+	return participants.filter(
+		(participant) =>
+			participant.name.toLowerCase().includes(needle) ||
+			(participant.team ?? "").toLowerCase().includes(needle),
+	);
+}
+
 export async function getTournamentWeights(
 	type: EventTypeAlias,
 	tournamentId: number,

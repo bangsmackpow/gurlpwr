@@ -7,7 +7,7 @@ import {
 	getTournamentBrackets,
 	getTournamentClasses,
 	getTournamentMatches,
-	getTournamentParticipants,
+	getTournamentParticipantPage,
 	getTournamentResults,
 	getTournamentRoundOptions,
 	getTournamentRoundResults,
@@ -16,6 +16,7 @@ import {
 	getTournamentWeights,
 	parseTournamentId,
 	searchEverything,
+	searchTournamentParticipants,
 } from "#/lib/opentw/service";
 import type { TournamentSearchMeta } from "#/lib/opentw/types";
 import { scanHousehold } from "./cron";
@@ -254,16 +255,42 @@ export async function handleApi(
 				case "wrestlers": {
 					const team = queryValue(url, "team");
 					const weight = queryValue(url, "weight");
-					const participants = await getTournamentParticipants(
-						type,
-						tournamentId,
-					);
+					const search = queryValue(url, "search");
+
+					if (search) {
+						const matches = await searchTournamentParticipants(
+							type,
+							tournamentId,
+							search,
+						);
+						return envelope(
+							matches.filter(
+								(participant) =>
+									(!team || String(participant.team_id) === team) &&
+									(!weight || String(participant.weight_class_id) === weight),
+							),
+							200,
+							{
+								total: matches.length,
+								truncated: false,
+								search,
+							},
+						);
+					}
+
+					const page = await getTournamentParticipantPage(type, tournamentId);
 					return envelope(
-						participants.filter(
+						page.participants.filter(
 							(participant) =>
 								(!team || String(participant.team_id) === team) &&
 								(!weight || String(participant.weight_class_id) === weight),
 						),
+						200,
+						{
+							total: page.total ?? page.participants.length,
+							truncated:
+								page.total !== null && page.total > page.participants.length,
+						},
 					);
 				}
 				case "weights":

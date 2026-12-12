@@ -6,9 +6,10 @@ import {
 	getTournamentBracket,
 	getTournamentBrackets,
 	getTournamentMatches,
-	getTournamentParticipants,
+	getTournamentParticipantPage,
 	getTournamentResults,
 	searchFlowrestlingEvents,
+	searchTournamentParticipants,
 	searchTournaments,
 } from "#/lib/opentw/service";
 import { teamsMatch } from "#/lib/opentw/text";
@@ -102,6 +103,55 @@ async function discoveryCandidates(
 
 function eventKey(type: string, id: number | string): string {
 	return `${type}:${id}`;
+}
+
+function participantKey(participant: Participant): string {
+	return participant.id
+		? `id:${participant.id}`
+		: `${participant.name}|${participant.team ?? ""}`;
+}
+
+interface MatchingHousehold {
+	watchTeams: { name: string; state: string | null }[];
+	watchWrestlers: { name: string; team: string | null }[];
+	favorites: { name: string }[];
+}
+
+/**
+ * Entry list for matching, complete even when the source truncates it.
+ *
+ * Flo renders at most 100 entries and ignores offset parameters. Its search
+ * filters the whole list server-side but only matches athlete names — a team
+ * name returns nothing — so ask for each person we follow by name.
+ */
+async function loadParticipantsForMatching(
+	type: EventTypeAlias,
+	id: number,
+	household: MatchingHousehold,
+): Promise<Participant[]> {
+	const page = await getTournamentParticipantPage(type, id);
+	if (page.total === null || page.participants.length >= page.total) {
+		return page.participants;
+	}
+
+	const terms = new Set<string>();
+	for (const wrestler of household.watchWrestlers) terms.add(wrestler.name);
+	for (const favorite of household.favorites) terms.add(favorite.name);
+
+	const seen = new Set(page.participants.map(participantKey));
+	const merged = [...page.participants];
+	for (const term of terms) {
+		const found = await searchTournamentParticipants(type, id, term).catch(
+			() => [] as Participant[],
+		);
+		for (const participant of found) {
+			const key = participantKey(participant);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			merged.push(participant);
+		}
+	}
+	return merged;
 }
 
 function isInWindow(start: string | null, end: string | null): boolean {
@@ -304,9 +354,10 @@ export async function scanHousehold(
 
 					let participants: Participant[] = [];
 					try {
-						participants = await getTournamentParticipants(
+						participants = await loadParticipantsForMatching(
 							event.event_type as EventTypeAlias,
 							event.id,
+							household,
 						);
 					} catch {
 						continue;
@@ -383,7 +434,11 @@ export async function scanHousehold(
 
 		let participants: Participant[] = [];
 		try {
-			participants = await getTournamentParticipants(event.type, event.id);
+			participants = await loadParticipantsForMatching(
+				event.type,
+				event.id,
+				household,
+			);
 		} catch {
 			participants = [];
 		}

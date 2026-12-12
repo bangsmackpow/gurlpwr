@@ -30,10 +30,10 @@ Do not print, commit, or paste `.dev.vars`, the VAPID private key, or the househ
 
 ## Current watchlist defaults
 
-Seeded in `src/lib/app-store.ts` and migrated by `watchlistVersion` (currently `3`):
+Seeded in `src/lib/app-store.ts` and migrated by `watchlistVersion` (currently `4`):
 
 - Teams: **Creston Panthers (IA)**, **Creston (IA)**, **Southwest Valley (IA)**
-- **Lydia Williams** — Creston Panthers / Creston · **girls · high school · ~170 lb**
+- **Lydia Williams** — Creston Panthers / Creston · **girls · high school · ~190 lb**
 - **Kodi LaMasters** — Southwest Valley · **girls · middle school**
 
 Background:
@@ -181,6 +181,16 @@ TrackWrestling's viewer login redirects handed-over tournaments to FloWrestling.
 - Flo search doubles as the dual-meet index: `Creston @ Glenwood`, `Glenwood/Creston/St. Albert`, etc. only exist on Flo.
 - Flo **dual/meet pages expose no bracket or results payload** (the page is client-rendered), so `getResults`/`getBrackets` return empty for them. Entry lists (`participants`) do work — that is how a Flo dual surfaces its lineup.
 
+### Flo entry lists are truncated
+
+- The participants page renders **at most 100 rows** and ignores `offset`/`page`/`limit`. The RSC payload still reports `"total"`, so a 115-entry event silently loses 15 wrestlers.
+- There is **no server-side paging to call**; the client table uses a Next.js server action (`loadPage`) that is not worth reimplementing.
+- `?search=<term>` **does** filter the whole list server-side, but only matches **athlete names**. A team name returns zero results.
+- `getParticipantPage(eventId, search?)` parses the RSC `"participants"` array (richer than the HTML table: name, team, weight, grade, division, placement) and returns `{ participants, total }`. `searchParticipants(eventId, term)` is the only way to reach the tail.
+- `GET /api/tournaments/<type>/<id>/wrestlers` returns `meta: { total, truncated }` and accepts `?search=`.
+- The Entries tab shows a "Showing the first 100 of 115" note and, once you type two or more characters, switches to the server-side search.
+- `loadParticipantsForMatching` in `cron.ts` repeats that trick during a scan: when an entry list is truncated it searches every followed person by name, because team-name search does not work.
+
 ### TrackWrestling
 
 - Uses a per-tournament viewer session cookie via `VerifyPassword.jsp`.
@@ -267,12 +277,13 @@ When debugging, check the dev server output for SSR errors and hydration warning
 2. Verify real Web Push delivery on an installed iPhone/Android PWA.
 3. Confirm Lydia's first released high-school girls entry; adjust weight window if needed.
 4. Consider raising `DISCOVERY_PAGE_LIMIT`, or paging search past 3 pages, if broad team searches still miss events.
-5. Parse Flo dual/meet results: `/events/<id>/results` is client-rendered, so dual lineups show entries but no match results.
-6. Implement Flo team scores and the stats routes from `opentw-api`.
-7. Add a graphical Flo bracket view.
-8. Add parser fixtures/unit tests; current smoke test is live and brittle by nature.
-9. Add a safe admin path to prune stale households/test data from D1.
-10. Consider custom domain / Cloudflare Access if the app should be private.
+5. Flo entry lists cannot be paged past 100 — only searched by athlete name. A full list would need the `loadPage` server action.
+6. Parse Flo dual/meet results: `/events/<id>/results` is client-rendered, so dual lineups show entries but no match results.
+7. Implement Flo team scores and the stats routes from `opentw-api`.
+8. Add a graphical Flo bracket view.
+9. Add parser fixtures/unit tests; current smoke test is live and brittle by nature.
+10. Add a safe admin path to prune stale households/test data from D1.
+11. Consider custom domain / Cloudflare Access if the app should be private.
 
 ## Guardrails
 

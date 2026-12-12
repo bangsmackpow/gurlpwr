@@ -35,7 +35,7 @@ export interface WatchWrestler {
 	createdAt: string;
 }
 
-const WATCHLIST_VERSION = 3;
+const WATCHLIST_VERSION = 4;
 
 const STARTER_WATCH_TEAMS: WatchTeam[] = [
 	{
@@ -62,7 +62,7 @@ const STARTER_WATCH_WRESTLERS: WatchWrestler[] = [
 		team: "Creston Panthers",
 		gender: "girls",
 		level: "high school",
-		weight: "170",
+		weight: "190",
 		createdAt: "2026-12-10T00:00:00.000Z",
 	},
 	{
@@ -75,6 +75,14 @@ const STARTER_WATCH_WRESTLERS: WatchWrestler[] = [
 		createdAt: "2026-12-10T00:00:00.000Z",
 	},
 ];
+
+/**
+ * Starter weights superseded by a later watchlist version. Used so a migration
+ * can correct the built-in value without overwriting a weight the user chose.
+ */
+const SUPERSEDED_STARTER_WEIGHTS: Record<string, string> = {
+	"lydia williams|creston panthers": "170",
+};
 
 export interface AppState {
 	householdKey: string;
@@ -151,12 +159,17 @@ function seedStarterWatchlist(): void {
 	);
 	for (const wrestler of STARTER_WATCH_WRESTLERS) {
 		const existing = wrestlerMap.get(wrestler.personKey);
-		wrestlerMap.set(
-			wrestler.personKey,
-			existing
-				? { ...existing, ...wrestler, createdAt: existing.createdAt }
-				: wrestler,
-		);
+		if (!existing) {
+			wrestlerMap.set(wrestler.personKey, wrestler);
+			continue;
+		}
+		const next = { ...existing, ...wrestler, createdAt: existing.createdAt };
+		// Keep a weight the user picked by hand; only fix a stale built-in default.
+		const superseded = SUPERSEDED_STARTER_WEIGHTS[wrestler.personKey];
+		if (existing.weight && superseded && existing.weight !== superseded) {
+			next.weight = existing.weight;
+		}
+		wrestlerMap.set(wrestler.personKey, next);
 	}
 
 	appStore.set({

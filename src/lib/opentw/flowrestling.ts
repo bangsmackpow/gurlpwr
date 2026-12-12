@@ -252,14 +252,30 @@ function rscText(html: string): string {
 	return chunks.join("\n");
 }
 
-function jsonValueAfter(text: string, key: string): unknown {
+/**
+ * Parse the JSON object or array that follows `"key":` in a flight payload.
+ * Tracks both braces and brackets so arrays of objects survive.
+ */
+function jsonAfter(text: string, key: string): unknown {
 	const marker = `"${key}":`;
 	const index = text.indexOf(marker);
 	if (index < 0) return null;
-	const start = text.indexOf("{", index);
+
+	let start = -1;
+	for (let cursor = index + marker.length; cursor < text.length; cursor += 1) {
+		const char = text[cursor];
+		if (char === "{" || char === "[") {
+			start = cursor;
+			break;
+		}
+		// A string/number/null value: nothing structured to return.
+		if (char !== " " && char !== "\t" && char !== "\n" && char !== "\r") {
+			return null;
+		}
+	}
 	if (start < 0) return null;
 
-	let depth = 0;
+	const stack: string[] = [];
 	let inString = false;
 	let escaped = false;
 	for (let position = start; position < text.length; position += 1) {
@@ -272,11 +288,11 @@ function jsonValueAfter(text: string, key: string): unknown {
 		}
 		if (char === '"') {
 			inString = true;
-		} else if (char === "{") {
-			depth += 1;
-		} else if (char === "}") {
-			depth -= 1;
-			if (depth === 0) {
+		} else if (char === "{" || char === "[") {
+			stack.push(char);
+		} else if (char === "}" || char === "]") {
+			stack.pop();
+			if (stack.length === 0) {
 				try {
 					return JSON.parse(text.slice(start, position + 1));
 				} catch {
@@ -286,6 +302,15 @@ function jsonValueAfter(text: string, key: string): unknown {
 		}
 	}
 	return null;
+}
+
+function jsonValueAfter(text: string, key: string): unknown {
+	return jsonAfter(text, key);
+}
+
+function jsonArrayAfter(text: string, key: string): unknown[] | null {
+	const value = jsonAfter(text, key);
+	return Array.isArray(value) ? value : null;
 }
 
 function localDate(
@@ -528,73 +553,186 @@ function splitName(value: string): {
 	};
 }
 
-export async function getParticipants(eventId: string): Promise<Participant[]> {
-	const key = `flo:participants:${eventId}`;
-	return cached(key, 300, async () => {
-		const html = await fetchFloHtml(`/events/${eventId}/participants`);
-		const $ = cheerio.load(html);
-		const participants: Participant[] = [];
+/** One row of Flo's participants payload (an `arenaWrestlerId`-keyed entry list). */
+interface FloParticipantRecord {
+	id?: string;
+	personId?: string | null;
+	firstName?: string | null;
+	lastName?: string | null;
+	grade?: string | null;
+	division?: string | null;
+	subEventName?: string | null;
+	weightClass?: string | null;
+	bracketName?: string | null;
+	teamId?: string | null;
+	teamName?: string | null;
+	teamAbbreviation?: string | null;
+	isUnattached?: boolean;
+	currentPlacement?: string | null;
+	arenaWrestlerId?: string | null;
+	legacyCorePersonId?: string | null;
+}
 
-		$("table tbody tr").each((_, row) => {
-			const cells = $(row).find("td");
-			if (cells.length < 3) return;
+export interface FloParticipantPage {
+	participants: Participant[];
+	/** Registered entries for the event; `>= participants.length`. */
+	total: number | null;
+}
 
-			const firstCell = cells.eq(0);
-			const nameText =
-				firstCell.find("button.W95MiG_athleteName").first().text().trim() ||
-				firstCell.find("button").first().text().trim();
-			if (!nameText) return;
+function participantFromRecord(
+	record: FloParticipantRecord,
+): Participant | null {
+	const first = record.firstName?.trim() || null;
+	const last = record.lastName?.trim() || null;
+	const name = [first, last].filter(Boolean).join(" ").trim();
+	if (!name) return null;
 
-			const meta = firstCell.find('[data-cy="participant-meta"]');
-			const metaSpans = meta.find("span").toArray();
-			const teamAbbr = meta
-				.find('[data-cy="participants-team-abbreviation"]')
-				.first()
-				.text()
-				.trim();
-			const weightLink = meta.find("a.W95MiG_weightLink").first();
-			const weight = weightLink.text().trim();
-			const wrestlerId =
-				new URLSearchParams(weightLink.attr("href")?.split("?")[1] ?? "").get(
-					"wrestlerId",
-				) ?? null;
-			const division =
-				metaSpans
-					.map((span) => $(span).text().trim())
-					.filter((text) => text && text !== teamAbbr && text !== weight)
-					.at(-1) ?? null;
-			const team = $(row)
-				.find('[data-cy="participants-team"]')
-				.first()
-				.text()
-				.trim();
-			const actualWeight = cells.eq(1).text().trim();
-			const grade = cells.eq(2).text().trim();
-			const { first, last } = splitName(nameText);
+	const placement = Number.parseInt(record.currentPlacement ?? "", 10);
+	return {
+		// Matches the `wrestlerId` query param on Flo's bracket links, so followed
+		// wrestlers keep resolving by id.
+		id:
+			record.arenaWrestlerId ??
+			record.legacyCorePersonId ??
+			record.personId ??
+			record.id ??
+			null,
+		name,
+		first_name: first,
+		last_name: last,
+		team: record.teamName?.trim() || record.teamAbbreviation?.trim() || null,
+		team_id: record.teamAbbreviation?.trim() || record.teamId || null,
+		weight_class:
+			record.weightClass?.trim() || record.bracketName?.trim() || null,
+		weight_class_id: null,
+		division: record.division?.trim() || record.subEventName?.trim() || null,
+		division_id: null,
+		weight: record.weightClass?.trim() || null,
+		grade: record.grade?.trim() || null,
+		record: null,
+		scoring: null,
+		qualifying_tournament: null,
+		qualifying_place: null,
+		placement: Number.isFinite(placement) ? String(placement) : null,
+	};
+}
 
-			participants.push({
-				id: wrestlerId,
-				name: [first, last].filter(Boolean).join(" "),
-				first_name: first,
-				last_name: last,
-				team: team || teamAbbr || null,
-				team_id: teamAbbr || null,
-				weight_class: weight || null,
-				weight_class_id: null,
-				division,
-				division_id: null,
-				weight: actualWeight || null,
-				grade: grade || null,
-				record: null,
-				scoring: null,
-				qualifying_tournament: null,
-				qualifying_place: null,
-				placement: null,
-			});
+function parseParticipantHtml(html: string): Participant[] {
+	const $ = cheerio.load(html);
+	const participants: Participant[] = [];
+
+	$("table tbody tr").each((_, row) => {
+		const cells = $(row).find("td");
+		if (cells.length < 3) return;
+
+		const firstCell = cells.eq(0);
+		const nameText =
+			firstCell.find("button.W95MiG_athleteName").first().text().trim() ||
+			firstCell.find("button").first().text().trim();
+		if (!nameText) return;
+
+		const meta = firstCell.find('[data-cy="participant-meta"]');
+		const metaSpans = meta.find("span").toArray();
+		const teamAbbr = meta
+			.find('[data-cy="participants-team-abbreviation"]')
+			.first()
+			.text()
+			.trim();
+		const weightLink = meta.find("a.W95MiG_weightLink").first();
+		const weight = weightLink.text().trim();
+		const wrestlerId =
+			new URLSearchParams(weightLink.attr("href")?.split("?")[1] ?? "").get(
+				"wrestlerId",
+			) ?? null;
+		const division =
+			metaSpans
+				.map((span) => $(span).text().trim())
+				.filter((text) => text && text !== teamAbbr && text !== weight)
+				.at(-1) ?? null;
+		const team = $(row)
+			.find('[data-cy="participants-team"]')
+			.first()
+			.text()
+			.trim();
+		const actualWeight = cells.eq(1).text().trim();
+		const grade = cells.eq(2).text().trim();
+		const { first, last } = splitName(nameText);
+
+		participants.push({
+			id: wrestlerId,
+			name: [first, last].filter(Boolean).join(" "),
+			first_name: first,
+			last_name: last,
+			team: team || teamAbbr || null,
+			team_id: teamAbbr || null,
+			weight_class: weight || null,
+			weight_class_id: null,
+			division,
+			division_id: null,
+			weight: actualWeight || null,
+			grade: grade || null,
+			record: null,
+			scoring: null,
+			qualifying_tournament: null,
+			qualifying_place: null,
+			placement: null,
 		});
-
-		return participants;
 	});
+
+	return participants;
+}
+
+/**
+ * One page of Flo's entry list.
+ *
+ * Flo renders at most 100 rows and offers no offset parameter, but it *does*
+ * filter server-side: `?search=` returns every match for a term. Large events
+ * (a 115-entry invitational, for example) therefore need a search to see the
+ * tail of the list.
+ */
+export async function getParticipantPage(
+	eventId: string,
+	search?: string,
+): Promise<FloParticipantPage> {
+	const term = search?.trim() ?? "";
+	const key = `flo:participants:${eventId}:${term.toLowerCase()}`;
+
+	return cached(key, 300, async () => {
+		const suffix = term ? `?search=${encodeURIComponent(term)}` : "";
+		const rsc = await fetchFloRsc(`/events/${eventId}/participants${suffix}`);
+
+		const records = jsonArrayAfter(rsc, "participants");
+		if (Array.isArray(records)) {
+			const participants = records
+				.map((record) => participantFromRecord(record as FloParticipantRecord))
+				.filter((entry): entry is Participant => entry !== null);
+			const totalMatch = /"total":(\d+)/.exec(
+				rsc.slice(rsc.indexOf('"participants":')),
+			);
+			const total = totalMatch ? Number.parseInt(totalMatch[1], 10) : null;
+			return {
+				participants,
+				total: Number.isFinite(total) ? total : null,
+			};
+		}
+
+		// Markup fallback if the flight payload changes shape.
+		const html = await fetchFloHtml(`/events/${eventId}/participants${suffix}`);
+		return { participants: parseParticipantHtml(html), total: null };
+	});
+}
+
+export async function getParticipants(eventId: string): Promise<Participant[]> {
+	return (await getParticipantPage(eventId)).participants;
+}
+
+export async function searchParticipants(
+	eventId: string,
+	term: string,
+): Promise<Participant[]> {
+	const trimmed = term.trim();
+	if (!trimmed) return getParticipants(eventId);
+	return (await getParticipantPage(eventId, trimmed)).participants;
 }
 
 export async function getTeams(eventId: string): Promise<TournamentTeam[]> {
